@@ -19,6 +19,13 @@ func Run(in io.Reader, out io.Writer) {
 		fmt.Fprintln(out, e)
 		return
 	}
+	if config := os.Getenv("EAGENT_MCP"); config != "" {
+		closeAll, e := a.connect(config)
+		if e != nil {
+			fmt.Fprintln(out, e)
+		}
+		defer closeAll()
+	}
 	a.repl(in, out)
 }
 func (a *Agent) repl(in io.Reader, out io.Writer) {
