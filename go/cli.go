@@ -50,4 +50,10 @@ func Run(in io.Reader, out io.Writer) {
 		}
 	}
 }
-func reply(_ context.Context, s string) string { return s }
+func reply(ctx context.Context, s string) string {
+	m, e := Online(ctx, Request{Messages: []Message{{Role: "user", Text: s}}})
+	if e != nil {
+		return e.Error()
+	}
+	return m.Text
+}
