@@ -55,7 +55,13 @@ func (a *Agent) repl(in io.Reader, out io.Writer) {
 		case s == "/exit":
 			return
 		case s == "/help":
-			fmt.Fprintln(out, "/help /exit /new /sessions /resume <id> /skills /skill <name>")
+			fmt.Fprintln(out, "/help /exit /new /sessions /resume <id> /compact /skills /skill <name>")
+		case s == "/compact":
+			if err := a.compact(context.Background()); err != nil {
+				fmt.Fprintln(out, err)
+			} else {
+				fmt.Fprintln(out, "summarized messages", a.Cut)
+			}
 		case strings.HasPrefix(s, "/"):
 			fmt.Fprintln(out, a.local(s))
 		default:

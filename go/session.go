@@ -10,6 +10,8 @@ import (
 )
 
 type Session struct {
+	Cut                        int
+	Summary                    string
 	Pending                    *Skill
 	Used                       []Skill
 	Sources                    []string
@@ -41,6 +43,9 @@ func (a *Agent) resume(id string) string {
 	var s Session
 	if json.Unmarshal([]byte(b), &s) != nil || s.Project != a.Root || s.ID != id {
 		return "invalid session or workspace"
+	}
+	if s.Cut < 0 || s.Cut > len(s.History) || (s.Cut > 0 && (s.Summary == "" || s.Cut == len(s.History) || s.History[s.Cut].Role != "user")) {
+		return "invalid summary"
 	}
 	pending := []Call{}
 	for _, m := range s.History {
