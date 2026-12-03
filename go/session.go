@@ -10,6 +10,8 @@ import (
 )
 
 type Session struct {
+	Edited                     bool
+	LastCommand                string
 	Cut                        int
 	Summary                    string
 	Pending                    *Skill
@@ -36,7 +38,7 @@ func (a *Agent) resume(id string) string {
 	if !regexp.MustCompile("^[A-Z2-7]{26}$").MatchString(id) {
 		return "invalid session ID"
 	}
-	b, e := read(a.Dir, id+".json")
+	b, e := archive(a.Dir, id+".json")
 	if e != nil {
 		return e.Error()
 	}
@@ -109,7 +111,7 @@ func (a *Agent) local(s string) string {
 		var b strings.Builder
 		for _, x := range xs {
 			if strings.HasSuffix(x.Name(), ".json") {
-				v, _ := read(a.Dir, x.Name())
+				v, _ := archive(a.Dir, x.Name())
 				var ss Session
 				if json.Unmarshal([]byte(v), &ss) == nil && ss.Project == a.Root {
 					fmt.Fprintf(&b, "%s %d messages %.80q\n", ss.ID, len(ss.History), ss.Stop)
@@ -126,4 +128,14 @@ func (a *Agent) local(s string) string {
 		}
 	}
 	return "unknown command"
+}
+
+func archive(d, p string) (string, error) {
+	r, e := os.OpenRoot(d)
+	if e != nil {
+		return "", e
+	}
+	defer r.Close()
+	b, e := r.ReadFile(p)
+	return string(b), e
 }

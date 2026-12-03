@@ -22,6 +22,11 @@ type Agent struct {
 
 func New() *Agent {
 	d, _ := os.Getwd()
+	return NewAt(d)
+}
+
+// NewAt binds file tools and session identity to the same workspace.
+func NewAt(d string) *Agent {
 	a := &Agent{Model: Online, Tools: Registry{}, Out: io.Discard, Window: 32768, Reserve: 2048, Limit: 20, Root: d}
 	Workspace(a.Tools, d)
 	return a
@@ -57,7 +62,7 @@ func (a *Agent) Ask(ctx context.Context, s string) (answer string) {
 		}
 		a.History = append(q, m)
 		if len(m.Calls) == 0 {
-			return m.Text
+			return a.report(m.Text)
 		}
 		for _, c := range m.Calls {
 			fmt.Fprintln(a.Out, "tool", c.ID, c.Fn.Name)
@@ -67,10 +72,12 @@ func (a *Agent) Ask(ctx context.Context, s string) (answer string) {
 			}
 			v := a.execute(ctx, c)
 			a.History = append(a.History, v)
+			a.record(c, v)
 			a.Started = ""
 			if e := a.save(); e != nil {
 				return e.Error()
 			}
+
 			fmt.Fprintln(a.Out, c.ID, v.Text)
 		}
 		q = a.History

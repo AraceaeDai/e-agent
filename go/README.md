@@ -1,3 +1,24 @@
 # Go Coding Agent
 
-在本目录运行 `go run ./cmd/eagent`，用 `/help` 查看命令。运行 `go test ./...` 做离线回归。逐日行为和验证记录见[教程规格](../docs/tutorial/go-14-days/README.md)。
+在本目录使用 Go 1.25 或更高版本。运行 `go test ./...` 做离线回归。运行 `go test -v -run '^TestRepair$'` 查看原生修复练习。测试把 testdata/calculator 复制到临时目录，里面的减号是故意保留的。固定模型选择动作，真实 go test 应先失败再通过。
+
+## 启动
+
+在 PowerShell 中运行以下命令。提前通过本地环境提供 OPENAI_API_KEY。OPENAI_BASE_URL 可选，默认使用 OpenAI 的 /v1 地址。模型须支持 Chat Completions 工具调用。
+
+```powershell
+$env:OPENAI_MODEL = "<模型名>"
+go build -o "$env:TEMP/eagent.exe" ./cmd/eagent
+# 切换到要操作的可信项目目录后启动
+& "$env:TEMP/eagent.exe"
+```
+
+无模型配置也可以使用本地命令。输入 `/help` 查看列表，`/sessions` 查找记录，`/resume <id>` 恢复，`/new` 新建。用 `/skills` 和 `/skill <name>` 选择说明，`/compact` 压缩发送给模型的历史。退出用 `/exit`。
+
+## 权限与数据
+
+工作目录是文件工具的根目录。搜索和读取结果可能发送给模型。仅在不含敏感数据的可信练习目录使用。每次编辑、命令和外部工具调用前核对内容，输入 y 批准。命令和 MCP 服务拥有本机进程权限，可以访问工作目录以外的资源。不要把确认机制当作沙箱。
+
+会话以明文 JSON 保存在用户配置目录下的 eagent 子目录。不要并发修改同一会话或文件。终端分别显示模型回答与实测命令结果，请核对运行的是目标测试。
+
+可选环境变量包括 EAGENT_WINDOW、EAGENT_MCP 和 EAGENT_PLUGIN。配置示例与逐日验收见[分日规格](../docs/tutorial/go-14-days/README.md)。
