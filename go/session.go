@@ -1,0 +1,102 @@
+package agent
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"os"
+	"regexp"
+	"strings"
+)
+
+type Session struct {
+	ID, Project, Started, Stop string
+	History                    []Message
+}
+
+func (a *Agent) save() error {
+	if a.Dir == "" {
+		return nil
+	}
+	if a.ID == "" {
+		a.ID = rand.Text()
+	}
+	a.Project = a.Root
+	if e := os.MkdirAll(a.Dir, 0700); e != nil {
+		return e
+	}
+	return replace(a.Dir, a.ID+".json", encode(a.Session), 0600)
+}
+func (a *Agent) resume(id string) string {
+	if !regexp.MustCompile("^[A-Z2-7]{26}$").MatchString(id) {
+		return "invalid session ID"
+	}
+	b, e := read(a.Dir, id+".json")
+	if e != nil {
+		return e.Error()
+	}
+	var s Session
+	if json.Unmarshal([]byte(b), &s) != nil || s.Project != a.Root || s.ID != id {
+		return "invalid session or workspace"
+	}
+	pending := []Call{}
+	for _, m := range s.History {
+		if len(pending) > 0 {
+			if m.Role != "tool" || m.ID != pending[0].ID {
+				return "invalid tool history"
+			}
+			pending = pending[1:]
+		} else {
+			if m.Role == "tool" {
+				return "unexpected result"
+			}
+			pending = m.Calls
+		}
+	}
+	notice := "resumed " + id
+	for _, c := range pending {
+		status := "not started"
+		if c.ID == s.Started {
+			status = "unknown outcome"
+		}
+		if s.Started == "" {
+			status = "unknown outcome"
+		}
+		s.History = append(s.History, Message{Role: "tool", ID: c.ID, Text: status})
+		notice += " " + c.ID + " " + status
+	}
+	s.Started = ""
+	a.Session = s
+	return notice
+}
+func (a *Agent) local(s string) string {
+	switch {
+	case s == "/new":
+		old := a.Session
+		a.Session = Session{}
+		if e := a.save(); e != nil {
+			a.Session = old
+			return e.Error()
+		}
+		return a.ID
+	case s == "/sessions":
+		xs, e := os.ReadDir(a.Dir)
+		if e != nil {
+			return e.Error()
+		}
+		var b strings.Builder
+		for _, x := range xs {
+			if strings.HasSuffix(x.Name(), ".json") {
+				v, _ := read(a.Dir, x.Name())
+				var ss Session
+				if json.Unmarshal([]byte(v), &ss) == nil && ss.Project == a.Root {
+					fmt.Fprintf(&b, "%s %d messages %.80q\n", ss.ID, len(ss.History), ss.Stop)
+				}
+			}
+		}
+		return b.String()
+	case strings.HasPrefix(s, "/resume "):
+		return a.resume(strings.TrimSpace(s[8:]))
+	}
+	return "unknown command"
+}

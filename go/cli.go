@@ -7,11 +7,21 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 )
 
 func Run(in io.Reader, out io.Writer) {
 	a := New()
+	if d, e := os.UserConfigDir(); e == nil {
+		a.Dir = filepath.Join(d, "eagent", hash(a.Root))
+	} else {
+		fmt.Fprintln(out, e)
+		return
+	}
+	a.repl(in, out)
+}
+func (a *Agent) repl(in io.Reader, out io.Writer) {
 	r := bufio.NewReader(in)
 	a.Out = out
 	a.Approve = func(detail string) bool {
@@ -38,9 +48,9 @@ func Run(in io.Reader, out io.Writer) {
 		case s == "/exit":
 			return
 		case s == "/help":
-			fmt.Fprintln(out, "/help /exit")
+			fmt.Fprintln(out, "/help /exit /new /sessions /resume <id>")
 		case strings.HasPrefix(s, "/"):
-			fmt.Fprintln(out, "unknown command")
+			fmt.Fprintln(out, a.local(s))
 		default:
 			ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 			fmt.Fprintln(out, a.Ask(ctx, s))
