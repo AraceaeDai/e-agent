@@ -57,6 +57,10 @@ func Online(ctx context.Context, q Request) (Message, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
+		var v struct{ Error struct{ Code string } }
+		if json.NewDecoder(resp.Body).Decode(&v) == nil && v.Error.Code == "context_length_exceeded" {
+			return Message{}, ErrWindow
+		}
 		return fail(fmt.Sprintf("model HTTP %d", resp.StatusCode))
 	}
 	var data struct{ Choices []struct{ Message Message } }

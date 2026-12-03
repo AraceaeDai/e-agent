@@ -8,11 +8,20 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
 func Run(in io.Reader, out io.Writer) {
 	a := New()
+	if s := os.Getenv("EAGENT_WINDOW"); s != "" {
+		n, e := strconv.Atoi(s)
+		if e != nil || n <= a.Reserve {
+			fmt.Fprintln(out, "invalid EAGENT_WINDOW")
+			return
+		}
+		a.Window = n
+	}
 	if d, e := os.UserConfigDir(); e == nil {
 		a.Dir = filepath.Join(d, "eagent", hash(a.Root))
 	} else {

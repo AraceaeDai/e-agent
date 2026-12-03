@@ -8,7 +8,8 @@ import (
 )
 
 type Agent struct {
-	Model Model
+	Window, Reserve int
+	Model           Model
 	Session
 	Dir     string
 	Tools   Registry
@@ -20,7 +21,7 @@ type Agent struct {
 
 func New() *Agent {
 	d, _ := os.Getwd()
-	a := &Agent{Model: Online, Tools: Registry{}, Out: io.Discard, Limit: 20, Root: d}
+	a := &Agent{Model: Online, Tools: Registry{}, Out: io.Discard, Window: 32768, Reserve: 2048, Limit: 20, Root: d}
 	Workspace(a.Tools, d)
 	return a
 }
@@ -43,7 +44,7 @@ func (a *Agent) Ask(ctx context.Context, s string) (answer string) {
 		if ctx.Err() != nil {
 			return ctx.Err().Error()
 		}
-		m, e := a.Model(ctx, Request{Messages: append([]Message{rules}, a.view(q)...), Tools: a.Tools.Definitions()})
+		m, e := a.complete(ctx, rules, q)
 		if e != nil {
 			return e.Error()
 		}
