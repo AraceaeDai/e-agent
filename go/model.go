@@ -13,8 +13,10 @@ import (
 )
 
 type Message struct {
-	Role string `json:"role"`
-	Text string `json:"content"`
+	ID    string `json:"tool_call_id,omitempty"`
+	Calls []Call `json:"tool_calls,omitempty"`
+	Role  string `json:"role"`
+	Text  string `json:"content"`
 }
 type Request struct {
 	Model    string    `json:"model"`
