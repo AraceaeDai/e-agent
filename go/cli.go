@@ -11,6 +11,7 @@ import (
 )
 
 func Run(in io.Reader, out io.Writer) {
+	a := New()
 	r := bufio.NewReader(in)
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt)
@@ -35,7 +36,7 @@ func Run(in io.Reader, out io.Writer) {
 			fmt.Fprintln(out, "unknown command")
 		default:
 			ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-			fmt.Fprintln(out, reply(ctx, s))
+			fmt.Fprintln(out, a.Ask(ctx, s))
 			cancel()
 			select {
 			case <-sig:
@@ -49,11 +50,4 @@ func Run(in io.Reader, out io.Writer) {
 			return
 		}
 	}
-}
-func reply(ctx context.Context, s string) string {
-	m, e := Online(ctx, Request{Messages: []Message{{Role: "user", Text: s}}})
-	if e != nil {
-		return e.Error()
-	}
-	return m.Text
 }
