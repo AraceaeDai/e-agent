@@ -13,6 +13,13 @@ import (
 func Run(in io.Reader, out io.Writer) {
 	a := New()
 	r := bufio.NewReader(in)
+	a.Out = out
+	a.Approve = func(detail string) bool {
+		fmt.Fprintln(out, detail)
+		fmt.Fprint(out, "Approve? [y/N] ")
+		s, e := r.ReadString('\n')
+		return e == nil && strings.TrimSpace(s) == "y"
+	}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt)
 	defer signal.Stop(sig)

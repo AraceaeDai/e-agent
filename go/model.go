@@ -19,6 +19,7 @@ type Message struct {
 	Text  string `json:"content"`
 }
 type Request struct {
+	Tools    []Args    `json:"tools,omitempty"`
 	Model    string    `json:"model"`
 	Messages []Message `json:"messages"`
 }
@@ -63,7 +64,7 @@ func Online(ctx context.Context, q Request) (Message, error) {
 		return fail("invalid response")
 	}
 	m := data.Choices[0].Message
-	if m.Role != "assistant" || strings.TrimSpace(m.Text) == "" {
+	if m.Role != "assistant" || (strings.TrimSpace(m.Text) == "" && len(m.Calls) == 0) {
 		return fail("empty or invalid assistant message")
 	}
 	m.Text = strings.ReplaceAll(m.Text, key, "[redacted]")
