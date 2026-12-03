@@ -20,11 +20,11 @@
 - [ ] D01-2　最后一行没有换行就 EOF → 仍处理该行且不忙循环。
 - [ ] D01-3　手测在半行时按 Ctrl+C → 丢弃草稿并重新提示，下一条输入正常。
 
-## 提交范围
+## 提交记录
 
-`Day 01 (cli) 终端输入循环`
+[`c421b6e0e5f5`](https://github.com/AraceaeDai/e-agent/commit/c421b6e0e5f5aa3c1ef5e5ce814dfdbfe11f3308) · `Day 01 (cli) 终端输入循环`
 
-提交本日实现和上述场景的测试。按[共同验收要求](README.md)记录运行方式、实际结果及未验证项。
+在仓库根目录运行 `git show c421b6e0e5f5` 查看当天改动。
 
 ## 实现记录
 

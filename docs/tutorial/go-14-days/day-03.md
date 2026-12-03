@@ -20,11 +20,11 @@
 - [ ] D03-2　第二轮超时后原样重试 → 请求只出现一次追问，第一轮仍完整。
 - [ ] D03-3　插入 /help 并重启 → 帮助不进入请求，新进程看不到旧回答。
 
-## 提交范围
+## 提交记录
 
-`Day 03 (conversation) 多轮消息历史`
+[`a77b82f43ab6`](https://github.com/AraceaeDai/e-agent/commit/a77b82f43ab699648e4fc1bc5e523e1350fea202) · `Day 03 (conversation) 多轮消息历史`
 
-提交本日实现和上述场景的测试。按[共同验收要求](README.md)记录运行方式、实际结果及未验证项。
+在仓库根目录运行 `git show a77b82f43ab6` 查看当天改动。
 
 ## 实现记录
 
