@@ -32,6 +32,7 @@ func (a *Agent) Ask(ctx context.Context, s string) (answer string) {
 		}
 	}()
 	q := append(append([]Message{}, a.History...), Message{Role: "user", Text: s})
+	rules := a.prompt()
 	seen := map[string]bool{}
 	for _, m := range a.History {
 		if m.ID != "" {
@@ -42,7 +43,7 @@ func (a *Agent) Ask(ctx context.Context, s string) (answer string) {
 		if ctx.Err() != nil {
 			return ctx.Err().Error()
 		}
-		m, e := a.Model(ctx, Request{Messages: q, Tools: a.Tools.Definitions()})
+		m, e := a.Model(ctx, Request{Messages: append([]Message{rules}, q...), Tools: a.Tools.Definitions()})
 		if e != nil {
 			return e.Error()
 		}

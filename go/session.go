@@ -10,6 +10,7 @@ import (
 )
 
 type Session struct {
+	Sources                    []string
 	ID, Project, Started, Stop string
 	History                    []Message
 }
