@@ -8,6 +8,7 @@ import (
 )
 
 type Agent struct {
+	plugins         []Plugin
 	Window, Reserve int
 	Model           Model
 	Session
@@ -64,7 +65,7 @@ func (a *Agent) Ask(ctx context.Context, s string) (answer string) {
 			if e := a.save(); e != nil {
 				return e.Error()
 			}
-			v := a.Tools.Exec(ctx, c, a.Approve)
+			v := a.execute(ctx, c)
 			a.History = append(a.History, v)
 			a.Started = ""
 			if e := a.save(); e != nil {

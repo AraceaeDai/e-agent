@@ -120,5 +120,10 @@ func (a *Agent) local(s string) string {
 	case strings.HasPrefix(s, "/resume "):
 		return a.resume(strings.TrimSpace(s[8:]))
 	}
+	for _, p := range a.plugins {
+		if fn := p.Commands[s]; fn != nil {
+			return fn()
+		}
+	}
 	return "unknown command"
 }

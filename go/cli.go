@@ -35,6 +35,16 @@ func Run(in io.Reader, out io.Writer) {
 		}
 		defer closeAll()
 	}
+	if name := os.Getenv("EAGENT_PLUGIN"); name != "" {
+		if name != "test-plan" {
+			fmt.Fprintln(out, "unknown plugin")
+			return
+		}
+		if e := a.Enable(plan()); e != nil {
+			fmt.Fprintln(out, e)
+			return
+		}
+	}
 	a.repl(in, out)
 }
 func (a *Agent) repl(in io.Reader, out io.Writer) {
@@ -64,7 +74,12 @@ func (a *Agent) repl(in io.Reader, out io.Writer) {
 		case s == "/exit":
 			return
 		case s == "/help":
-			fmt.Fprintln(out, "/help /exit /new /sessions /resume <id> /compact /skills /skill <name>")
+			fmt.Fprintln(out, builtins)
+			for _, p := range a.plugins {
+				for n := range p.Commands {
+					fmt.Fprintln(out, n)
+				}
+			}
 		case s == "/compact":
 			if err := a.compact(context.Background()); err != nil {
 				fmt.Fprintln(out, err)
