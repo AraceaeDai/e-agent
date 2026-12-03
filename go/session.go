@@ -10,6 +10,8 @@ import (
 )
 
 type Session struct {
+	Pending                    *Skill
+	Used                       []Skill
 	Sources                    []string
 	ID, Project, Started, Stop string
 	History                    []Message
@@ -72,6 +74,20 @@ func (a *Agent) resume(id string) string {
 }
 func (a *Agent) local(s string) string {
 	switch {
+	case s == "/skills":
+		return a.catalog(nil)
+	case strings.HasPrefix(s, "/skill "):
+		var selected Skill
+		a.catalog(func(v Skill) {
+			if v.Name == strings.TrimSpace(s[7:]) {
+				selected = v
+			}
+		})
+		if selected.Name == "" {
+			return "unknown skill"
+		}
+		a.Pending = &selected
+		return "next task: " + selected.Name
 	case s == "/new":
 		old := a.Session
 		a.Session = Session{}

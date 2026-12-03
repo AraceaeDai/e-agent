@@ -15,5 +15,11 @@ func (a *Agent) prompt() Message {
 	} else if !errors.Is(e, os.ErrNotExist) {
 		fmt.Fprintln(a.Out, e)
 	}
+	s += "\nAvailable skills:\n" + a.catalog(nil)
+	if a.Pending != nil {
+		s += "\nSelected skill:\n" + a.Pending.Body
+		a.Used = append(a.Used, *a.Pending)
+		a.Pending = nil
+	}
 	return Message{Role: "system", Text: s}
 }

@@ -48,7 +48,7 @@ func (a *Agent) repl(in io.Reader, out io.Writer) {
 		case s == "/exit":
 			return
 		case s == "/help":
-			fmt.Fprintln(out, "/help /exit /new /sessions /resume <id>")
+			fmt.Fprintln(out, "/help /exit /new /sessions /resume <id> /skills /skill <name>")
 		case strings.HasPrefix(s, "/"):
 			fmt.Fprintln(out, a.local(s))
 		default:
