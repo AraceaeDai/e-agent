@@ -22,3 +22,9 @@ go build -o "$env:TEMP/eagent.exe" ./cmd/eagent
 会话以明文 JSON 保存在用户配置目录下的 eagent 子目录。不要并发修改同一会话或文件。终端分别显示模型回答与实测命令结果，请核对运行的是目标测试。
 
 可选环境变量包括 EAGENT_WINDOW、EAGENT_MCP 和 EAGENT_PLUGIN。配置示例与逐日验收见[分日规格](../docs/tutorial/go-14-days/README.md)。
+
+## 在 Docker 中运行原生测试
+
+启动 Docker 的 Linux 引擎后，在仓库根目录用 PowerShell 执行 `./scripts/test-docker.ps1`。首次运行需要下载 Go 镜像。容器只读挂载 Go 源码，在临时副本中执行 `go vet` 和完整测试，测试期间禁用容器网络。
+
+检查输出中是否有 `--- PASS: TestRepair`。该用例使用固定模型，实际启动 Go 子进程，验证示例项目修复前失败、修复后通过，并检查会话恢复。

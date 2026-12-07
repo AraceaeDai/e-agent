@@ -2,12 +2,16 @@ package agent
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"io"
 	"os"
 )
 
 type Agent struct {
+	// OnEvent receives progress synchronously and takes precedence over Out.
+	OnEvent         func(Event)
+	runID           string
+	sequence        int
 	plugins         []Plugin
 	Window, Reserve int
 	Model           Model
@@ -31,13 +35,8 @@ func NewAt(d string) *Agent {
 	Workspace(a.Tools, d)
 	return a
 }
-func (a *Agent) Ask(ctx context.Context, s string) (answer string) {
-	defer func() {
-		a.Stop = answer
-		if e := a.save(); e != nil {
-			answer += "; save failed: " + e.Error()
-		}
-	}()
+
+func (a *Agent) loop(ctx context.Context, s string) (string, error) {
 	q := append(append([]Message{}, a.History...), Message{Role: "user", Text: s})
 	rules := a.prompt()
 	seen := map[string]bool{}
@@ -48,39 +47,54 @@ func (a *Agent) Ask(ctx context.Context, s string) (answer string) {
 	}
 	for step := 0; step < a.Limit; step++ {
 		if ctx.Err() != nil {
-			return ctx.Err().Error()
+			return "", ctx.Err()
 		}
 		m, e := a.complete(ctx, rules, q)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
 		if e != nil {
-			return e.Error()
+			return "", e
 		}
 		for _, c := range m.Calls {
 			if seen[c.ID] || c.ID == "" {
-				return "invalid or duplicate call ID"
+				return "", errors.New("invalid or duplicate call ID")
 			}
 			seen[c.ID] = true
 		}
 		a.History = append(q, m)
 		if len(m.Calls) == 0 {
-			return a.report(m.Text)
+			return m.Text, nil
 		}
-		for _, c := range m.Calls {
-			fmt.Fprintln(a.Out, "tool", c.ID, c.Fn.Name)
+		for i, c := range m.Calls {
+			if err := ctx.Err(); err != nil {
+				// Keep every assistant call paired with a result for the next turn.
+				for _, pending := range m.Calls[i:] {
+					v := Message{Role: "tool", ID: pending.ID, Text: "not started: " + err.Error()}
+					a.History = append(a.History, v)
+					a.emit(Event{Kind: ToolResult, CallID: pending.ID, Tool: pending.Fn.Name, Text: v.Text})
+				}
+				return "", err
+			}
+			a.emit(Event{Kind: ToolRequested, CallID: c.ID, Tool: c.Fn.Name})
 			a.Started = c.ID
 			if e := a.save(); e != nil {
-				return e.Error()
+				return "", e
 			}
 			v := a.execute(ctx, c)
 			a.History = append(a.History, v)
 			a.record(c, v)
 			a.Started = ""
 			if e := a.save(); e != nil {
-				return e.Error()
+				return "", e
 			}
 
-			fmt.Fprintln(a.Out, c.ID, v.Text)
+			a.emit(Event{Kind: ToolResult, CallID: c.ID, Tool: c.Fn.Name, Text: v.Text})
+		}
+		if err := ctx.Err(); err != nil {
+			return "", err
 		}
 		q = a.History
 	}
-	return "stopped: model step limit"
+	return "", ErrStepLimit
 }

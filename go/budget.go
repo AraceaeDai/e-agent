@@ -16,12 +16,12 @@ func (a *Agent) complete(ctx context.Context, rules Message, q []Message) (Messa
 	full := func(r Request) bool {
 		s := encode(r)
 		estimate := (len(s) + 2*utf8.RuneCountInString(s) + 7) / 8
-		fmt.Fprintf(a.Out, "estimated tokens %d + reserve %d / %d (UTF-8 bytes and runes)\n", estimate, a.Reserve, a.Window)
+		a.emit(Event{Kind: BudgetEstimated, Estimate: estimate, Reserve: a.Reserve, Window: a.Window})
 		return estimate+a.Reserve >= a.Window
 	}
 	r := build()
 	if full(r) {
-		fmt.Fprintln(a.Out, "compact: local budget")
+		a.emit(Event{Kind: CompactRequested, Text: "local budget"})
 		if e := a.compact(ctx); e != nil {
 			return Message{}, fmt.Errorf("%w: %v", ErrWindow, e)
 		}
@@ -34,7 +34,7 @@ func (a *Agent) complete(ctx context.Context, rules Message, q []Message) (Messa
 	if !errors.Is(e, ErrWindow) {
 		return m, e
 	}
-	fmt.Fprintln(a.Out, "compact: provider limit")
+	a.emit(Event{Kind: CompactRequested, Text: "provider limit"})
 	if e = a.compact(ctx); e != nil {
 		return Message{}, fmt.Errorf("%w: %v", ErrWindow, e)
 	}

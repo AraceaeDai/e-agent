@@ -3,7 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
-	"fmt"
+
 	"maps"
 	"strings"
 )
@@ -62,7 +62,7 @@ func (a *Agent) execute(ctx context.Context, c Call) Message {
 	for _, p := range a.plugins {
 		if p.After != nil {
 			if e := p.After(m); e != nil {
-				fmt.Fprintln(a.Out, "observer:", e)
+				a.emit(Event{Kind: Warning, Text: "observer: " + e.Error()})
 			}
 		}
 	}

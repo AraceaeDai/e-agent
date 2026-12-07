@@ -14,14 +14,14 @@ func (a *Agent) catalog(visit func(Skill)) string {
 	f, e := os.Open(filepath.Join(a.Root, base))
 	if e != nil {
 		if !os.IsNotExist(e) {
-			fmt.Fprintln(a.Out, e)
+			a.emit(Event{Kind: Warning, Text: e.Error()})
 		}
 		return ""
 	}
 	defer f.Close()
 	xs, e := f.ReadDir(-1)
 	if e != nil && !os.IsNotExist(e) {
-		fmt.Fprintln(a.Out, e)
+		a.emit(Event{Kind: Warning, Text: e.Error()})
 	}
 	var b strings.Builder
 	for _, x := range xs {
@@ -31,7 +31,7 @@ func (a *Agent) catalog(visit func(Skill)) string {
 		p := filepath.Join(base, x.Name(), "SKILL.md")
 		raw, e := read(a.Root, p)
 		if e != nil {
-			fmt.Fprintln(a.Out, p, e)
+			a.emit(Event{Kind: Warning, Text: p + " " + e.Error()})
 			continue
 		}
 		parts := strings.SplitN(strings.ReplaceAll(raw, "\r\n", "\n"), "---\n", 3)
@@ -43,7 +43,7 @@ func (a *Agent) catalog(visit func(Skill)) string {
 			}
 		}
 		if meta["name"] != x.Name() || meta["description"] == "" || strings.TrimSpace(parts[2]) == "" {
-			fmt.Fprintln(a.Out, "invalid skill", p)
+			a.emit(Event{Kind: Warning, Text: "invalid skill " + p})
 			continue
 		}
 		v := Skill{x.Name(), meta["description"], p, hash(raw), parts[2]}

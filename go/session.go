@@ -3,13 +3,13 @@ package agent
 import (
 	"crypto/rand"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"os"
 	"regexp"
-	"strings"
 )
 
 type Session struct {
+	LastExit                   *int
 	Edited                     bool
 	LastCommand                string
 	Cut                        int
@@ -34,100 +34,54 @@ func (a *Agent) save() error {
 	}
 	return replace(a.Dir, a.ID+".json", encode(a.Session), 0600)
 }
-func (a *Agent) resume(id string) string {
+
+// Resume restores a snapshot and returns synthetic results for interrupted calls.
+// It never replays tools. An invalid snapshot leaves the active session intact.
+func (a *Agent) Resume(id string) ([]Message, error) {
+	if a.runID != "" {
+		return nil, errors.New("cannot resume during a run")
+	}
 	if !regexp.MustCompile("^[A-Z2-7]{26}$").MatchString(id) {
-		return "invalid session ID"
+		return nil, errors.New("invalid session ID")
 	}
 	b, e := archive(a.Dir, id+".json")
 	if e != nil {
-		return e.Error()
+		return nil, e
 	}
 	var s Session
 	if json.Unmarshal([]byte(b), &s) != nil || s.Project != a.Root || s.ID != id {
-		return "invalid session or workspace"
+		return nil, errors.New("invalid session or workspace")
 	}
 	if s.Cut < 0 || s.Cut > len(s.History) || (s.Cut > 0 && (s.Summary == "" || s.Cut == len(s.History) || s.History[s.Cut].Role != "user")) {
-		return "invalid summary"
+		return nil, errors.New("invalid summary")
 	}
 	pending := []Call{}
 	for _, m := range s.History {
 		if len(pending) > 0 {
 			if m.Role != "tool" || m.ID != pending[0].ID {
-				return "invalid tool history"
+				return nil, errors.New("invalid tool history")
 			}
 			pending = pending[1:]
 		} else {
 			if m.Role == "tool" {
-				return "unexpected result"
+				return nil, errors.New("unexpected result")
 			}
 			pending = m.Calls
 		}
 	}
-	notice := "resumed " + id
+	var recovered []Message
 	for _, c := range pending {
 		status := "not started"
-		if c.ID == s.Started {
+		if c.ID == s.Started || s.Started == "" {
 			status = "unknown outcome"
 		}
-		if s.Started == "" {
-			status = "unknown outcome"
-		}
-		s.History = append(s.History, Message{Role: "tool", ID: c.ID, Text: status})
-		notice += " " + c.ID + " " + status
+		m := Message{Role: "tool", ID: c.ID, Text: status}
+		s.History = append(s.History, m)
+		recovered = append(recovered, m)
 	}
 	s.Started = ""
 	a.Session = s
-	return notice
-}
-func (a *Agent) local(s string) string {
-	switch {
-	case s == "/skills":
-		return a.catalog(nil)
-	case strings.HasPrefix(s, "/skill "):
-		var selected Skill
-		a.catalog(func(v Skill) {
-			if v.Name == strings.TrimSpace(s[7:]) {
-				selected = v
-			}
-		})
-		if selected.Name == "" {
-			return "unknown skill"
-		}
-		a.Pending = &selected
-		return "next task: " + selected.Name
-	case s == "/new":
-		old := a.Session
-		a.Session = Session{}
-		if e := a.save(); e != nil {
-			a.Session = old
-			return e.Error()
-		}
-		return a.ID
-	case s == "/sessions":
-		xs, e := os.ReadDir(a.Dir)
-		if e != nil {
-			return e.Error()
-		}
-		var b strings.Builder
-		for _, x := range xs {
-			if strings.HasSuffix(x.Name(), ".json") {
-				v, _ := archive(a.Dir, x.Name())
-				var ss Session
-				if json.Unmarshal([]byte(v), &ss) == nil && ss.Project == a.Root {
-					fmt.Fprintf(&b, "%s %d messages %.80q\n", ss.ID, len(ss.History), ss.Stop)
-				}
-			}
-		}
-		return b.String()
-	case strings.HasPrefix(s, "/resume "):
-		return a.resume(strings.TrimSpace(s[8:]))
-	}
-	for _, p := range a.plugins {
-		if fn := p.Commands[s]; fn != nil {
-			return fn()
-		}
-	}
-	return "unknown command"
+	return recovered, nil
 }
 
 func archive(d, p string) (string, error) {

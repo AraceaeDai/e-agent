@@ -90,7 +90,7 @@ func (a *Agent) repl(in io.Reader, out io.Writer) {
 			fmt.Fprintln(out, a.local(s))
 		default:
 			ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-			fmt.Fprintln(out, a.Ask(ctx, s))
+			fmt.Fprintln(out, displayResult(a.Run(ctx, s)))
 			cancel()
 			select {
 			case <-sig:

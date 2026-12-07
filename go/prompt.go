@@ -2,7 +2,7 @@ package agent
 
 import (
 	"errors"
-	"fmt"
+
 	"os"
 )
 
@@ -13,7 +13,7 @@ func (a *Agent) prompt() Message {
 		a.Sources = append(a.Sources, "AGENTS.md "+hash(v))
 		s += "\nProject AGENTS.md:\n" + v
 	} else if !errors.Is(e, os.ErrNotExist) {
-		fmt.Fprintln(a.Out, e)
+		a.emit(Event{Kind: Warning, Text: e.Error()})
 	}
 	s += "\nAvailable skills:\n" + a.catalog(nil)
 	if a.Pending != nil {
