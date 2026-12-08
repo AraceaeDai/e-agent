@@ -30,4 +30,4 @@
 
 设置 `EAGENT_PLUGIN=test-plan` 启动，输入 `/test-plan`。扩展以 Go 代码编译，插件工具也必须确认。
 
-Windows 编译通过，可移植测试在 Go js/wasm 下通过（原生执行受系统策略限制）。自动化覆盖见 [当天测试](../../../go/day13_test.go)。未注明实测的交互和外部服务场景仍待手测。
+Windows 编译通过，可移植测试在 Go js/wasm 下通过（原生执行受系统策略限制）。自动化覆盖见 [当天测试](../../../go/internal/cli/day13_test.go)。未注明实测的交互和外部服务场景仍待手测。

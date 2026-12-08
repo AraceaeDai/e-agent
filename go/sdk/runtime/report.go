@@ -1,0 +1,31 @@
+package runtime
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"eagent/sdk/model"
+)
+
+func (a *Agent) record(c model.Call, m model.Message) {
+	switch c.Fn.Name {
+	case "edit_file":
+		if !strings.HasPrefix(m.Text, "error:") {
+			a.Edited = true
+			a.LastCommand = ""
+			a.LastExit = nil
+		}
+	case "run_command":
+		var v struct{ Exit *int }
+		a.LastExit = nil
+		a.LastCommand = "command outcome unverified"
+		if json.Unmarshal([]byte(m.Text), &v) == nil && v.Exit != nil {
+			a.LastExit = v.Exit
+			a.LastCommand = fmt.Sprintf("%s exit=%d", c.Fn.Arguments, *v.Exit)
+			if *v.Exit != 0 {
+				a.LastCommand = "FAILED: " + a.LastCommand
+			}
+		}
+	}
+}

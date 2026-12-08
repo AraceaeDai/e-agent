@@ -1,6 +1,12 @@
 # Go Coding Agent
 
-在本目录使用 Go 1.25 或更高版本。运行 `go test ./...` 做离线回归。运行 `go test -v -run '^TestRepair$'` 查看原生修复练习。测试把 testdata/calculator 复制到临时目录，里面的减号是故意保留的。固定模型选择动作，真实 go test 应先失败再通过。
+在本目录使用 Go 1.25 或更高版本。运行 `go test ./...` 做离线回归。运行 `go test -v -run '^TestRepair$' ./sdk` 查看原生修复练习。测试把 testdata/calculator 复制到临时目录，里面的减号是故意保留的。固定模型选择动作，真实 go test 应先失败再通过。
+
+## Go 包入口
+
+新应用导入 `eagent/sdk`。用 `sdk.NewAt` 组装默认模型和本地工具，或用 `sdk.NewWith` 注入模型和工作区。命令行通过 `internal/cli` 调用 SDK。
+
+参阅[独立调用示例](../examples/sdk/main.go)和[包依赖与调用链](../docs/architecture.md)。
 
 ## 启动
 

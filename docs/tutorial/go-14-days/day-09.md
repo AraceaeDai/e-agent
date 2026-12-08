@@ -30,4 +30,4 @@
 
 在 `.agents/skills/review/SKILL.md` 使用单行 name、description 元数据，名称与目录一致。输入 `/skill review` 后提交任务。
 
-Windows 编译通过，可移植测试在 Go js/wasm 下通过（原生执行受系统策略限制）。自动化覆盖见 [当天测试](../../../go/day09_test.go)。未注明实测的交互和外部服务场景仍待手测。
+Windows 编译通过，可移植测试在 Go js/wasm 下通过（原生执行受系统策略限制）。自动化覆盖见 [当天测试](../../../go/sdk/runtime/day09_test.go)。未注明实测的交互和外部服务场景仍待手测。

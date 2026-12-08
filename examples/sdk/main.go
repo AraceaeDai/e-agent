@@ -7,7 +7,7 @@ import (
 	"log"
 	"os"
 
-	agent "eagent"
+	agent "eagent/sdk"
 )
 
 func main() {

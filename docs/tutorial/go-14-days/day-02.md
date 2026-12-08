@@ -30,4 +30,4 @@
 
 设置 `OPENAI_MODEL`、`OPENAI_API_KEY`，可选 `OPENAI_BASE_URL`（含 /v1）。离线测试替换 HTTP 传输层。
 
-Windows 编译通过，可移植测试在 Go js/wasm 下通过（原生执行受系统策略限制）。自动化覆盖见 [当天测试](../../../go/day02_test.go)。未注明实测的交互和外部服务场景仍待手测。
+Windows 编译通过，可移植测试在 Go js/wasm 下通过（原生执行受系统策略限制）。自动化覆盖见 [当天测试](../../../go/providers/openai/day02_test.go)。未注明实测的交互和外部服务场景仍待手测。

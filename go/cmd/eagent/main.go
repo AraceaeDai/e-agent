@@ -1,8 +1,8 @@
 package main
 
 import (
-	agent "eagent"
+	"eagent/internal/cli"
 	"os"
 )
 
-func main() { agent.Run(os.Stdin, os.Stdout) }
+func main() { cli.Run(os.Stdin, os.Stdout) }

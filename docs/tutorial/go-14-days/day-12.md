@@ -30,4 +30,4 @@
 
 `EAGENT_WINDOW` 默认 32768，预留 2048。按 UTF-8 长度和字符数估算。只对明确的 `context_length_exceeded` 尝试一次压缩重发。
 
-Windows 编译通过，可移植测试在 Go js/wasm 下通过（原生执行受系统策略限制）。自动化覆盖见 [当天测试](../../../go/day12_test.go)。未注明实测的交互和外部服务场景仍待手测。
+Windows 编译通过，可移植测试在 Go js/wasm 下通过（原生执行受系统策略限制）。自动化覆盖见 [当天测试](../../../go/sdk/runtime/day12_test.go)。未注明实测的交互和外部服务场景仍待手测。

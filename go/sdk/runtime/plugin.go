@@ -1,0 +1,43 @@
+package runtime
+
+import (
+	"context"
+
+	"eagent/extensions/plugin"
+	"eagent/sdk/event"
+	"eagent/sdk/model"
+)
+
+func (a *Agent) Enable(p plugin.Plugin) error { return a.plugins.Enable(&a.Tools, p) }
+
+func (a *Agent) Commands() map[string]func() string {
+	out := map[string]func() string{}
+	for _, p := range a.plugins {
+		for n, f := range p.Commands {
+			out[n] = f
+		}
+	}
+	return out
+}
+
+func (a *Agent) execute(ctx context.Context, c model.Call) model.Message {
+	if ctx.Err() != nil {
+		return model.Message{Role: "tool", ID: c.ID, Text: ctx.Err().Error()}
+	}
+	for _, p := range a.plugins {
+		if p.Before != nil {
+			if e := p.Before(c); e != nil {
+				return model.Message{Role: "tool", ID: c.ID, Text: "denied: " + e.Error()}
+			}
+		}
+	}
+	m := a.Tools.Exec(ctx, c, a.Approve)
+	for _, p := range a.plugins {
+		if p.After != nil {
+			if e := p.After(m); e != nil {
+				a.emit(event.Event{Kind: event.Warning, Text: "observer: " + e.Error()})
+			}
+		}
+	}
+	return m
+}

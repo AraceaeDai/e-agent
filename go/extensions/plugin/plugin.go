@@ -1,0 +1,53 @@
+package plugin
+
+import (
+	"errors"
+	"maps"
+	"strings"
+
+	"eagent/sdk/model"
+	"eagent/sdk/tool"
+)
+
+const Builtins = "/help /exit /new /sessions /resume <id> /compact /skills /skill <name>"
+
+type Plugin struct {
+	Commands map[string]func() string
+	Tools    tool.Registry
+	Before   func(model.Call) error
+	After    func(model.Message) error
+}
+
+func Plan() Plugin {
+	return Plugin{Commands: map[string]func() string{"/test-plan": func() string { return "Reproduce the failure, check the diff, rerun the failing test and full suite." }}}
+}
+
+type Set []Plugin
+
+func (set *Set) Enable(registry *tool.Registry, p Plugin) error {
+	names := map[string]bool{}
+	for _, n := range strings.Fields(Builtins) {
+		names[n] = true
+	}
+	for _, old := range *set {
+		for n := range old.Commands {
+			names[n] = true
+		}
+	}
+	for n, f := range p.Commands {
+		if names[n] || f == nil || !strings.HasPrefix(n, "/") || strings.ContainsAny(n, " \t\n") {
+			return errors.New("invalid or duplicate command " + n)
+		}
+	}
+	next := maps.Clone(*registry)
+	for n, t := range p.Tools {
+		t.Risk = true
+		if e := next.Add(n, t); e != nil {
+			return e
+		}
+	}
+	p.Commands = maps.Clone(p.Commands)
+	*registry = next
+	*set = append(*set, p)
+	return nil
+}

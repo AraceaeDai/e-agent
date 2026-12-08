@@ -1,6 +1,6 @@
 # 通用 Agent 管理平台与 Go SDK
 
-设计草案，2026-12-07。本文描述目标架构。现有实现是 [Go 本地 Agent](../../../go/agent.go)。
+设计草案，2026-12-07。本文描述目标架构。现有实现是 [Go 本地 Agent](../../../go/sdk/runtime/agent.go)。
 
 ## 产品边界
 
@@ -76,11 +76,11 @@ flowchart TD
 
 | 当前代码 | 迁移方向 |
 | --- | --- |
-| [agent.go](../../../go/agent.go)、[report.go](../../../go/report.go) | 分开执行结果、错误、证据和终端格式。迁移期保留 Ask 兼容入口 |
-| [cli.go](../../../go/cli.go)、[session.go](../../../go/session.go) | CLI 处理命令，SDK 管理会话一致性和中断恢复。存储实现负责读写 |
-| [tools.go](../../../go/tools.go)、[workspace.go](../../../go/workspace.go) | 保留工具注册机制，将文件和命令的执行环境独立出来 |
-| [model.go](../../../go/model.go)、[compact.go](../../../go/compact.go) | 保留可替换模型和历史压缩。平台只消费必要事件 |
-| [plugin.go](../../../go/plugin.go)、[mcp.go](../../../go/mcp.go) | 作为自研引擎的扩展能力，不要求其他引擎复制实现 |
+| [agent.go](../../../go/sdk/runtime/agent.go)、[report.go](../../../go/sdk/runtime/report.go) | 分开执行结果、错误、证据和终端格式。统一使用 Agent.Run 和 OnEvent |
+| [cli.go](../../../go/internal/cli/cli.go)、[session.go](../../../go/sdk/session/session.go) | CLI 处理命令，SDK 管理会话一致性和中断恢复。存储实现负责读写 |
+| [tools.go](../../../go/sdk/tool/registry.go)、[workspace.go](../../../go/workspace/local/local.go) | 保留工具注册机制，将文件和命令的执行环境独立出来 |
+| [model.go](../../../go/providers/openai/client.go)、[compact.go](../../../go/internal/history/history.go) | 保留可替换模型和历史压缩。平台只消费必要事件 |
+| [plugin.go](../../../go/extensions/plugin/plugin.go)、[mcp.go](../../../go/extensions/mcp/client.go) | 作为自研引擎的扩展能力，不要求其他引擎复制实现 |
 
 先在现有 Go 模块内完成边界调整。独立发布时再确定公开模块路径，按需拆为 sdk、cli、platform 和 adapters。平台契约随平台维护。仅在多个 Go 模块需要本地联调时引入 go.work。
 
