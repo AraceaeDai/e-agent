@@ -15,7 +15,31 @@ import (
 )
 
 func Online(ctx context.Context, q model.Request) (model.Message, error) {
-	q.Model = os.Getenv("OPENAI_MODEL")
+	return request(ctx, q, false, nil)
+}
+
+// Stream consumes a single Chat Completions SSE response.
+func Stream(ctx context.Context, q model.Request, emit func(model.Delta)) (model.Message, error) {
+	return request(ctx, q, true, emit)
+}
+
+type usage struct {
+	Input  int `json:"prompt_tokens"`
+	Output int `json:"completion_tokens"`
+	Total  int `json:"total_tokens"`
+}
+
+func (u *usage) counts() *model.Usage {
+	if u == nil {
+		return nil
+	}
+	return &model.Usage{InputTokens: u.Input, OutputTokens: u.Output, TotalTokens: u.Total}
+}
+
+func request(ctx context.Context, q model.Request, stream bool, emit func(model.Delta)) (model.Message, error) {
+	if q.Model == "" {
+		q.Model = os.Getenv("OPENAI_MODEL")
+	}
 	key := os.Getenv("OPENAI_API_KEY")
 	base := os.Getenv("OPENAI_BASE_URL")
 	if base == "" {
@@ -25,7 +49,19 @@ func Online(ctx context.Context, q model.Request) (model.Message, error) {
 	if key == "" || q.Model == "" {
 		return fail("set OPENAI_MODEL and OPENAI_API_KEY")
 	}
-	b, e := json.Marshal(q)
+	var payload any = q
+	if stream {
+		// Request has its own JSON encoder. Keep the streaming envelope separate.
+		var fields map[string]json.RawMessage
+		raw, err := json.Marshal(q)
+		if err != nil || json.Unmarshal(raw, &fields) != nil {
+			return fail("invalid request")
+		}
+		fields["stream"] = json.RawMessage("true")
+		fields["stream_options"] = json.RawMessage(`{"include_usage":true}`)
+		payload = fields
+	}
+	b, e := json.Marshal(payload)
 	if e != nil {
 		return fail("invalid request")
 	}
@@ -52,13 +88,23 @@ func Online(ctx context.Context, q model.Request) (model.Message, error) {
 		}
 		return fail(fmt.Sprintf("model HTTP %d", resp.StatusCode))
 	}
+	if stream {
+		return readStream(ctx, resp.Body, key, emit)
+	}
 	var data struct {
+		Usage   *usage
 		Choices []struct{ Message model.Message }
 	}
 	if json.NewDecoder(resp.Body).Decode(&data) != nil || len(data.Choices) == 0 {
 		return fail("invalid response")
 	}
 	m := data.Choices[0].Message
+	m.Usage = data.Usage.counts()
+	for _, call := range m.Calls {
+		if strings.Contains(call.ID, key) || strings.Contains(call.Fn.Name, key) || strings.Contains(call.Fn.Arguments, key) || strings.Contains(call.Type, key) {
+			return fail("unsafe tool fields")
+		}
+	}
 	if m.Role != "assistant" || (strings.TrimSpace(m.Text) == "" && len(m.Calls) == 0) {
 		return fail("empty or invalid assistant message")
 	}

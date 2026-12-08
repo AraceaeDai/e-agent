@@ -1,0 +1,153 @@
+package runtime
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+
+	"eagent/sdk/event"
+	"eagent/sdk/model"
+)
+
+var (
+	ErrBusy       = errors.New("agent already running")
+	ErrNotRunning = errors.New("agent is not accepting input")
+	ErrPending    = errors.New("drain pending inputs before starting another run")
+)
+
+const (
+	steer    = "steer"
+	followUp = "follow_up"
+)
+
+type controlState struct {
+	mu               sync.Mutex
+	cancel           context.CancelFunc
+	accepting        bool
+	steering, follow []string
+	// Only the run goroutine stages a prefix and acknowledges it after saving.
+	staged int
+	kind   string
+}
+
+func (c *controlState) begin(ctx context.Context) (context.Context, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cancel != nil {
+		return nil, ErrBusy
+	}
+	if len(c.steering)+len(c.follow) != 0 {
+		return nil, ErrPending
+	}
+	ctx, c.cancel = context.WithCancel(ctx)
+	c.accepting = true
+	return ctx, nil
+}
+
+func (c *controlState) closeInput() {
+	c.mu.Lock()
+	c.accepting = false
+	c.mu.Unlock()
+}
+
+func (c *controlState) end() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.cancel()
+	c.cancel = nil
+	c.accepting = false
+}
+
+// Cancel requests cancellation once. The run owns cleanup and its terminal event.
+func (a *Agent) Cancel() bool {
+	c := &a.control
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.accepting {
+		return false
+	}
+	c.accepting = false
+	c.cancel()
+	return true
+}
+
+// Steer adds an instruction at the next boundary after all tool results.
+func (a *Agent) Steer(text string) error { return a.control.enqueue(steer, text) }
+
+// FollowUp queues a separate prompt for when the current work finishes.
+func (a *Agent) FollowUp(text string) error { return a.control.enqueue(followUp, text) }
+
+func (c *controlState) enqueue(kind, text string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.accepting {
+		return ErrNotRunning
+	}
+	if strings.TrimSpace(text) == "" {
+		return errors.New("empty input")
+	}
+	if kind == steer {
+		c.steering = append(c.steering, text)
+	} else {
+		c.follow = append(c.follow, text)
+	}
+	return nil
+}
+
+// DrainPending takes unconsumed inputs after Run returns. During a run it
+// returns two nil slices and leaves both queues intact.
+func (a *Agent) DrainPending() (steering, followUp []string) {
+	c := &a.control
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cancel != nil {
+		return nil, nil
+	}
+	steering, followUp = c.steering, c.follow
+	c.steering, c.follow = nil, nil
+	return
+}
+
+func (a *Agent) takeInputs(final bool) []model.Message {
+	c := &a.control
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.accepting {
+		return nil
+	}
+	texts := c.steering
+	c.kind = steer
+	if len(texts) == 0 && final {
+		if len(c.follow) == 0 {
+			c.accepting = false
+			return nil
+		}
+		c.kind = followUp
+		texts = c.follow[:1]
+	}
+	c.staged = len(texts)
+	var messages []model.Message
+	for _, text := range texts {
+		messages = append(messages, model.Message{Role: "user", Text: text})
+	}
+	return messages
+}
+
+func (a *Agent) inputsAccepted() {
+	c := &a.control
+	c.mu.Lock()
+	queue := &c.steering
+	if c.kind == followUp {
+		queue = &c.follow
+	}
+	accepted := (*queue)[:c.staged]
+	*queue = (*queue)[c.staged:]
+	if len(*queue) == 0 {
+		*queue = nil
+	}
+	c.mu.Unlock()
+	for _, text := range accepted {
+		a.emit(event.Event{Kind: event.InputAccepted, InputKind: c.kind, Text: text})
+	}
+}

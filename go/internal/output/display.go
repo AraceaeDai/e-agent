@@ -34,15 +34,26 @@ func Event(w io.Writer, e event.Event) {
 	}
 }
 
-func formatReport(text, status string, edited bool) string {
+func evidence(status string, edited bool) (string, bool) {
 	if status == "" && edited {
 		status = "changes unverified: no completed command after edit"
 	}
 	if status == "" {
-		return "Model: " + text
+		return "", false
 	}
 	if strings.HasPrefix(status, "FAILED:") {
-		return "Unresolved command failure: " + status + "\nUnverified model response: " + text
+		return "Unresolved command failure: " + status, true
 	}
-	return "Model: " + text + "\nRecorded evidence: " + status
+	return "Recorded evidence: " + status, false
+}
+
+func formatReport(text, status string, edited bool) string {
+	note, failed := evidence(status, edited)
+	if failed {
+		return note + "\nUnverified model response: " + text
+	}
+	if note != "" {
+		return "Model: " + text + "\n" + note
+	}
+	return "Model: " + text
 }

@@ -1,15 +1,15 @@
 # e-agent 的 Go 架构
 
-e-agent 在一个进程内运行。终端负责接收输入，`Agent.Run` 驱动模型和工具交替工作，`Session` 保存跨轮次的历史。读源码时，建议先看 [Run](../go/sdk/runtime/run.go) 和 [loop](../go/sdk/runtime/agent.go)，再分别跟进模型请求和工具执行。
+e-agent 在一个进程内运行。终端负责接收输入，`Agent.Run` 驱动模型和工具交替工作，`Session` 保存跨轮次的历史。读源码时，建议先看 [Run](../go/sdk/runtime/run.go) 和 [通用循环](../go/sdk/core/loop.go)和[编码适配器](../go/sdk/runtime/core_adapter.go)，再分别跟进模型请求和工具执行。
 
 [主模块](../go/go.mod)采用单模块、多包结构。外部应用导入 [eagent/sdk](../go/sdk/sdk.go)。命令入口通过 internal/cli 调用同一个 SDK。下图展示运行时调用关系。
 
 ```mermaid
 flowchart TD
-    CLI["终端 Run / repl"] -->|"普通输入"| A["Agent.Run"]
+    CLI["终端 Run / repl"] -->|"普通输入"| A["Agent.Run → core.Loop.Run"]
     CLI -->|"会话命令"| S["Session 与 JSON 快照"]
     A --> P["prompt / complete<br/>项目说明、Skills、历史与预算"]
-    P --> M["Model 函数<br/>默认使用 Online"]
+    P --> M["Model 函数<br/>Online 或 Stream"]
     M -->|"回复或工具请求"| A
     A -->|"依次处理工具请求"| E["execute 与插件钩子"]
     E --> R["Registry.Exec<br/>校验、按需审批、执行"]
@@ -28,12 +28,13 @@ flowchart TD
 - [文件工具](../go/tools/file/file.go)和[命令工具](../go/tools/shell/shell.go)通过 [Workspace](../go/sdk/workspace/workspace.go) 调用执行环境。默认实现是 workspace/local。使用 sdk.NewWith 可以替换模型和工作区。项目说明、Skills 和会话快照仍从本地读取。
 - extensions 下的 mcp、skill 和 plugin 分别负责外部工具、技能目录和插件钩子。
 
-## 四层职责
+## 分层职责
 
 | 层次 | 负责什么 | 源码入口 |
 | --- | --- | --- |
 | 终端接入 | 读取配置、组装 Agent、处理本地命令、确认操作、响应中断 | [main.go](../go/cmd/eagent/main.go)、[cli.go](../go/internal/cli/cli.go)、[commands.go](../go/internal/cli/commands.go)、[display.go](../go/internal/output/display.go) |
-| 任务循环 | 控制轮数，检查调用 ID，按顺序执行工具，记录结果并决定何时返回 | [run.go](../go/sdk/runtime/run.go)、[agent.go](../go/sdk/runtime/agent.go)、[report.go](../go/sdk/runtime/report.go) |
+| 编码运行时 | 组装提示词、管理会话、处理队列、发出事件和保存检查点 | [run.go](../go/sdk/runtime/run.go)、[适配器](../go/sdk/runtime/core_adapter.go)、[运行控制](../go/sdk/runtime/control.go) |
+| 通用循环 | 控制轮数，检查调用 ID，按顺序执行工具，记录结果并决定何时返回 | [core.Loop](../go/sdk/core/loop.go) |
 | 上下文与工具调度 | 决定发给模型的内容、可用工具和每次调用的执行条件 | [prompt.go](../go/internal/prompt/prompt.go)、[skills.go](../go/extensions/skill/catalog.go)、[budget.go](../go/sdk/runtime/context.go)、[compact.go](../go/internal/history/history.go)、[tools.go](../go/sdk/tool/registry.go)、[plugin.go](../go/extensions/plugin/plugin.go) |
 | 外部交互 | 请求模型服务，读写项目文件，启动命令，连接 MCP 服务 | [model.go](../go/providers/openai/client.go)、[workspace.go](../go/workspace/local/local.go)、[mcp.go](../go/extensions/mcp/client.go) |
 
@@ -59,7 +60,7 @@ flowchart TD
 | Session | 历史、摘要、技能、未完成调用标记、最近命令结果 | 内嵌在 Agent 中。配置存档目录后可跨进程恢复 |
 | 一次 Run | 运行 ID、事件序号、取消上下文、当前轮次、待发送消息、已见调用 ID 集合 | 本次函数调用结束后释放 |
 
-每次调用都有独立的运行 ID，运行事件目前仅在进程内分发。同一个 Agent 会修改共享会话，调用方应串行使用。直接通过 `NewAt` 嵌入时，注意区分项目目录 `Root` 和存档目录 `Dir`。后者为空时，`save` 跳过磁盘写入。
+每次调用都有独立的运行 ID，运行事件目前仅在进程内分发。同一实例只允许一个活动运行。运行中可并发调用 Steer、FollowUp 和 Cancel。会话、配置和工具表由运行协程独占。直接通过 `NewAt` 嵌入时，注意区分项目目录 `Root` 和存档目录 `Dir`。后者为空时，`save` 跳过磁盘写入。
 
 工具执行前，程序保存调用 ID 到 `Started`。拿到结果后，程序追加工具消息、清空标记并再次保存。进程可能在外部操作已经生效、结果尚未保存时退出。`Resume` 会补齐缺失的工具消息，标为结果未知或尚未开始，不自动重放。遇到结果未知时，先检查文件或命令产生的实际变化。
 
@@ -89,8 +90,17 @@ result, err := a.Run(ctx, "检查项目的测试入口")
 - [Run](../go/sdk/runtime/run.go) 返回模型原文和执行状态。状态包括 `completed`、`failed`、`cancelled` 和 `limit_reached`。先检查错误。保存失败时仍可能有模型回复。终端负责格式化输出。
 - `completed` 表示模型结束了本轮对话。检查测试结果时还要看实际执行的命令。`LastCommand`、`LastExit` 和 `Edited` 属于会话，可能来自上一轮。退出码未知时 `LastExit` 为 nil。
 - [OnEvent](../go/sdk/event/event.go) 同步接收事件。每次运行从序号 1 开始。回调应尽快返回，避免重入或修改 Agent。工具结果可能含项目内容，写入外部日志前需自行脱敏。
-- 风险工具通过 `Approve` 同步确认。未提供回调时拒绝执行。取消由调用方传入的 context 控制。
+- 风险工具通过 `Approve` 同步确认。未提供回调时拒绝执行。调用方可以取消 context 或调用 Cancel。自定义阻塞回调需要自行响应取消。
 - 跨进程恢复时，用相同项目目录创建 Agent，设置存档目录，再调用 `Resume(sessionID)`。检查返回的补全消息，尤其是结果未知的操作。
+
+## 非编码任务与运行控制
+
+只需要模型和业务工具时，直接导入 `eagent/sdk/core`。给 `core.Loop` 提供轮数上限、模型函数和工具执行函数，调用 `Run(ctx, history, input)` 取得新历史。循环只依赖模型协议和标准库。业务方负责工具授权、上下文构造和持久化。需要项目说明、文件工具、审批和会话恢复时使用 `sdk.NewAt`。
+
+- 设置 `a.Stream = openai.Stream` 后优先使用流式模型。按索引拼接工具参数。只有成功返回的完整消息可以执行。`ModelDelta` 仅用于显示。
+- `UsageReported` 是单次请求的服务端用量。`Result.Usage` 和结束事件累计本次运行已报告的用量，包括自动摘要。服务未报告时无法推断真实消耗。
+- `Steer` 在当前批次工具全部配对后加入指令。`FollowUp` 在当前任务回答后逐条执行，共享本次轮数上限。观察 `InputAccepted` 可确认输入已进入历史。
+- 并发调用 `Run` 返回 `ErrBusy`。结束后用 `DrainPending()` 取回未消费的两类输入，再决定如何处理。未清空时新运行返回 `ErrPending`。待处理队列只保存在内存中。
 
 ## 平台接入边界
 

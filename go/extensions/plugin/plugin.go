@@ -9,7 +9,7 @@ import (
 	"eagent/sdk/tool"
 )
 
-const Builtins = "/help /exit /new /sessions /resume <id> /compact /skills /skill <name>"
+const Builtins = "/help /exit /steer <text> /follow <text> /cancel /new /sessions /resume <id> /compact /skills /skill <name>"
 
 type Plugin struct {
 	Commands map[string]func() string

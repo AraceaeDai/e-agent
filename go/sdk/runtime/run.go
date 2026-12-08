@@ -6,13 +6,16 @@ import (
 	"errors"
 	"fmt"
 
+	"eagent/sdk/core"
 	"eagent/sdk/event"
+	"eagent/sdk/model"
 )
 
-var ErrStepLimit = errors.New("stopped: model step limit")
+var ErrStepLimit = core.ErrStepLimit
 
 // Result keeps the model reply separate from session evidence and execution errors.
 type Result struct {
+	Usage            model.Usage
 	RunID, SessionID string
 	Status           event.Status
 	Text             string
@@ -21,12 +24,15 @@ type Result struct {
 	LastExit         *int
 }
 
-// Run executes one turn. Serialize calls on each Agent. A non-nil error can
+// Run executes one turn and queued inputs. A non-nil error can
 // accompany a usable reply, for example when the final snapshot cannot be saved.
 func (a *Agent) Run(ctx context.Context, input string) (Result, error) {
-	if a.runID != "" {
-		return Result{Status: event.Failed}, errors.New("agent already running")
+	ctx, err := a.control.begin(ctx)
+	if err != nil {
+		return Result{Status: event.Failed}, err
 	}
+	defer a.control.end()
+	a.usage = model.Usage{}
 	a.runID = rand.Text()
 	a.sequence = 0
 	defer func() { a.runID = "" }()
@@ -35,7 +41,12 @@ func (a *Agent) Run(ctx context.Context, input string) (Result, error) {
 	}
 	a.emit(event.Event{Kind: event.RunStarted})
 	text, err := a.loop(ctx, input)
+	a.control.closeInput()
+	if err == nil {
+		err = ctx.Err()
+	}
 	r := Result{
+		Usage: a.usage,
 		RunID: a.runID, SessionID: a.ID, Text: text,
 		Edited: a.Edited, LastCommand: a.LastCommand,
 	}
@@ -62,7 +73,7 @@ func (a *Agent) Run(ctx context.Context, input string) (Result, error) {
 			r.Status = event.Failed
 		}
 	}
-	end := event.Event{Kind: event.RunFinished, Status: r.Status, Text: text}
+	end := event.Event{Kind: event.RunFinished, Status: r.Status, Text: text, Usage: r.Usage}
 	if err != nil {
 		end.Error = err.Error()
 	}

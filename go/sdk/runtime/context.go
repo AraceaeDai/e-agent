@@ -33,8 +33,13 @@ func (a *Agent) complete(ctx context.Context, rules model.Message, q []model.Mes
 			return model.Message{}, model.ErrWindow
 		}
 	}
-	m, e := a.Model(ctx, r)
-	if !errors.Is(e, model.ErrWindow) {
+	started := false
+	display := func(d model.Delta) {
+		started = true
+		a.emit(event.Event{Kind: event.ModelDelta, Delta: d})
+	}
+	m, e := a.request(ctx, r, display)
+	if started || !errors.Is(e, model.ErrWindow) {
 		return m, e
 	}
 	a.emit(event.Event{Kind: event.CompactRequested, Text: "provider limit"})
@@ -45,9 +50,32 @@ func (a *Agent) complete(ctx context.Context, rules model.Message, q []model.Mes
 	if full(r) {
 		return model.Message{}, model.ErrWindow
 	}
-	return a.Model(ctx, r)
+	return a.request(ctx, r, display)
 }
 
 func (a *Agent) Compact(ctx context.Context) error {
-	return history.Compact(ctx, &a.Session, a.Model, a.save)
+	summarize := func(ctx context.Context, r model.Request) (model.Message, error) {
+		return a.request(ctx, r, func(model.Delta) {})
+	}
+	return history.Compact(ctx, &a.Session, summarize, a.save)
+}
+
+func (a *Agent) request(ctx context.Context, r model.Request, emit func(model.Delta)) (model.Message, error) {
+	var m model.Message
+	var err error
+	switch {
+	case a.Stream != nil:
+		m, err = a.Stream(ctx, r, emit)
+	case a.Model != nil:
+		m, err = a.Model(ctx, r)
+	default:
+		return m, errors.New("agent requires a model or stream")
+	}
+	if u := m.Usage; u != nil {
+		a.usage.InputTokens += u.InputTokens
+		a.usage.OutputTokens += u.OutputTokens
+		a.usage.TotalTokens += u.TotalTokens
+		a.emit(event.Event{Kind: event.UsageReported, Usage: *u})
+	}
+	return m, err
 }

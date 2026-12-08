@@ -1,5 +1,7 @@
 package event
 
+import "eagent/sdk/model"
+
 // Status describes execution, independent of whether a command or test passed.
 type Status string
 
@@ -14,6 +16,9 @@ type EventKind string
 
 const (
 	RunStarted       EventKind = "run_started"
+	ModelDelta       EventKind = "model_delta"
+	UsageReported    EventKind = "usage_reported"
+	InputAccepted    EventKind = "input_accepted"
 	BudgetEstimated  EventKind = "budget_estimated"
 	CompactRequested EventKind = "compact_requested"
 	ToolRequested    EventKind = "tool_requested"
@@ -25,6 +30,11 @@ const (
 // Event is a synchronous notification. Sequence starts at one per Run.
 // Warnings outside a run have no RunID or sequence.
 type Event struct {
+	Delta model.Delta
+	// Usage is per request for UsageReported and cumulative for RunFinished.
+	Usage model.Usage
+	// InputKind is "steer" or "follow_up" for InputAccepted.
+	InputKind                 string
 	Kind                      EventKind
 	RunID, SessionID          string
 	Sequence                  int

@@ -1,26 +1,24 @@
 package cli
 
 import (
-	"bufio"
-	"context"
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	"eagent/extensions/mcp"
 	"eagent/extensions/plugin"
 	"eagent/internal/fileio"
-	"eagent/internal/output"
+	"eagent/providers/openai"
 	"eagent/sdk"
-	"eagent/sdk/event"
 )
 
 func Run(in io.Reader, out io.Writer) {
 	a := sdk.New()
+	if os.Getenv("EAGENT_STREAM") == "1" {
+		a.Stream = openai.Stream
+	}
 	if s := os.Getenv("EAGENT_WINDOW"); s != "" {
 		n, e := strconv.Atoi(s)
 		if e != nil || n <= a.Reserve {
@@ -56,59 +54,11 @@ func Run(in io.Reader, out io.Writer) {
 }
 
 func repl(a *sdk.Agent, in io.Reader, out io.Writer) {
-	r := bufio.NewReader(in)
-	a.OnEvent = func(e event.Event) { output.Event(out, e) }
-	a.Approve = func(detail string) bool {
-		fmt.Fprintln(out, detail)
-		fmt.Fprint(out, "Approve? [y/N] ")
-		s, e := r.ReadString('\n')
-		return e == nil && strings.TrimSpace(s) == "y"
-	}
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt)
-	defer signal.Stop(sig)
-	for {
-		fmt.Fprint(out, "> ")
-		s, e := r.ReadString('\n')
-		select {
-		case <-sig:
-			fmt.Fprintln(out, "cancelled")
-			continue
-		default:
-		}
-		s = strings.TrimSpace(s)
-		switch {
-		case s == "":
-		case s == "/exit":
-			return
-		case s == "/help":
-			fmt.Fprintln(out, plugin.Builtins)
-			for n := range a.Commands() {
-				fmt.Fprintln(out, n)
-			}
-		case s == "/compact":
-			if err := a.Compact(context.Background()); err != nil {
-				fmt.Fprintln(out, err)
-			} else {
-				fmt.Fprintln(out, "summarized messages", a.Cut)
-			}
-		case strings.HasPrefix(s, "/"):
-			fmt.Fprintln(out, local(a, s))
-		default:
-			ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-			result, err := a.Run(ctx, s)
-			fmt.Fprintln(out, output.Result(result.Text, result.LastCommand, result.Edited, err))
-			cancel()
-			select {
-			case <-sig:
-			default:
-			}
-		}
-		if e != nil {
-			if e != io.EOF {
-				fmt.Fprintln(out, e)
-			}
-			return
+	interactive := false
+	if f, ok := in.(*os.File); ok {
+		if info, err := f.Stat(); err == nil {
+			interactive = info.Mode()&os.ModeCharDevice != 0
 		}
 	}
+	console(a, in, out, interactive)
 }
