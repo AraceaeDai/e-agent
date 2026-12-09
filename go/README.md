@@ -1,6 +1,6 @@
 # Go Coding Agent
 
-在本目录使用 Go 1.25 或更高版本。运行 `go test ./...` 做离线回归。运行 `go test -v -run '^TestRepair$' ./sdk` 查看原生修复练习。测试把 testdata/calculator 复制到临时目录，里面的减号是故意保留的。固定模型选择动作，真实 go test 应先失败再通过。
+使用 Go 1.25.4 或更高版本。在本目录运行 `go test ./...` 做离线回归。运行 `go test -v -run '^TestRepair$' ./sdk` 查看修复练习。测试将 testdata/calculator 复制到临时目录，用固定模型驱动修复，并验证实际测试先失败、后通过。请保留原样例中的减号。
 
 ## Go 包入口
 

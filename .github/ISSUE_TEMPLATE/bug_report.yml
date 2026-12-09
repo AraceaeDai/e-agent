@@ -1,0 +1,27 @@
+name: 报告缺陷
+description: 提供可复现的问题和运行环境
+body:
+  - type: markdown
+    attributes:
+      value: 请先搜索已有 Issue。不要粘贴密钥或完整会话。安全漏洞请按[安全说明](https://github.com/AraceaeDai/e-agent/security/policy)私下反馈。
+  - type: input
+    id: environment
+    attributes:
+      label: 运行环境
+      description: 请注明版本或提交号、操作系统、Go 或 Docker 版本、全屏或逐行模式。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 最小复现步骤
+      description: 从启动命令开始，列出输入和必要配置。涉及模型时请注明模型名称和是否启用流式响应。
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 预期结果和实际结果
+      description: 可附脱敏后的错误信息或截图。
+    validations:
+      required: true

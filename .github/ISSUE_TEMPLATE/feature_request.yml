@@ -1,0 +1,22 @@
+name: 功能建议
+description: 描述想完成的任务和当前遇到的限制
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景
+      description: 你想完成什么？目前在哪一步遇到困难？
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: 期望行为
+      description: 请举一个具体例子，说明怎样判断功能满足需求。
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 现有做法和限制
+      description: 可补充替代方案、兼容性或权限方面的考虑。

@@ -1,0 +1,29 @@
+# Local secrets and credentials
+.env
+.env.*
+!.env.example
+.aws/
+
+# Local assistant settings
+.agents/
+.codex/
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Dependencies and generated files
+/eagent
+/eagent.exe
+/go/eagent
+/go/eagent.exe
+node_modules/
+dist/
+build/
+coverage/
+*.log
+
+# Upstream source checkouts for local reference
+.references/
