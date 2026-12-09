@@ -1,0 +1,274 @@
+package tui
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"unicode"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+)
+
+var (
+	violet = ink("#BB9AF7")
+	blue   = ink("#7AA2F7")
+	mint   = ink("#9ECE6A")
+	cyan   = ink("#7DCFFF")
+	muted  = ink("#8994B8")
+	red    = ink("#F7768E")
+	gold   = ink("#E0AF68")
+)
+
+func ink(hex string) lipgloss.Style { return lipgloss.NewStyle().Foreground(lipgloss.Color(hex)) }
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' {
+			return r
+		}
+		if unicode.IsControl(r) || unicode.In(r, unicode.Bidi_Control) {
+			return '�'
+		}
+		return r
+	}, strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\t", "    "))
+}
+func single(s string) string { return strings.ReplaceAll(clean(s), "\n", " ") }
+func pair(a, b string, w int) string {
+	n := w - ansi.StringWidth(a) - ansi.StringWidth(b)
+	if n < 2 {
+		return ansi.Truncate(a, w, "…")
+	}
+	return a + strings.Repeat(" ", n) + b
+}
+func wrap(s string, w int) []string { return strings.Split(ansi.Hardwrap(s, max(1, w), true), "\n") }
+func prose(body string, w int, markdown bool) []string {
+	var out []string
+	code := false
+	for _, line := range strings.Split(clean(body), "\n") {
+		style := lipgloss.NewStyle()
+		if markdown {
+			switch {
+			case strings.HasPrefix(line, "\x60\x60\x60"):
+				code = !code
+				line = "─ " + strings.TrimPrefix(line, "\x60\x60\x60")
+				style = muted
+			case code:
+				style = cyan
+				line = "│ " + line
+			case strings.HasPrefix(line, "#") && strings.HasPrefix(strings.TrimLeft(line, "#"), " "):
+				style = violet.Bold(true)
+				line = strings.TrimLeft(line, "# ")
+			case strings.HasPrefix(line, "- "):
+				line = "• " + line[2:]
+			}
+		}
+		for _, part := range wrap(line, w) {
+			out = append(out, style.Render(part))
+		}
+	}
+	return out
+}
+
+type renderedItem struct {
+	width               int
+	expanded, done      bool
+	label, body, detail string
+	lines               []string
+}
+
+// Reflow only changed messages while streaming or editing the next prompt.
+func (m *model) transcript(w int) []string {
+	var lines []string
+	for i := range m.items {
+		it := &m.items[i]
+		c := it.cache
+		if c == nil || c.width != w || c.expanded != m.expanded || c.done != it.done || c.label != it.label || c.body != it.body || c.detail != it.detail {
+			it.cache = &renderedItem{w, m.expanded, it.done, it.label, it.body, it.detail, it.render(w, m.expanded)}
+		}
+		lines = append(lines, it.cache.lines...)
+	}
+	return lines
+}
+func (it item) render(w int, expanded bool) []string {
+	if it.id != "" {
+		mark := gold.Render("●")
+		if it.done {
+			mark = muted.Render("◇")
+		}
+		detail := it.detail
+		if it.body == "run_command" {
+			var result struct {
+				Exit           *int
+				Stdout, Stderr string
+			}
+			if json.Unmarshal([]byte(detail), &result) == nil && result.Exit != nil {
+				mark = mint.Render("✓")
+				if *result.Exit != 0 {
+					mark = red.Render("×")
+				}
+				detail = fmt.Sprintf("退出码 %d   %s", *result.Exit, strings.TrimSpace(result.Stdout+" "+result.Stderr))
+			}
+		}
+		if strings.HasPrefix(detail, "error:") {
+			mark = red.Render("×")
+		}
+		preview := ansi.Truncate(single(detail), max(1, w/2), "…")
+		lines := []string{mark + " " + cyan.Render(single(it.body)) + "  " + muted.Render(preview)}
+		if expanded {
+			lines = append(lines, prose(it.detail, w, false)...)
+		}
+		return lines
+	}
+	tone := muted
+	switch it.label {
+	case "你":
+		tone = blue
+	case "e-agent":
+		tone = violet
+	case "提醒", "未完成", "未发送":
+		tone = red
+	}
+	lines := []string{tone.Bold(true).Render(it.label)}
+	lines = append(lines, prose(it.body, w, it.label == "e-agent")...)
+	return append(lines, "")
+}
+
+// Keep short conversations anchored at the top when opening a bottom panel.
+func (m *model) withPanel(w, h int, panel []string) []string {
+	room := h - len(panel) - 1
+	if room < 0 {
+		return panel[:h]
+	}
+	history := m.transcript(w)
+	lines := append([]string{}, history[max(0, len(history)-room):]...)
+	lines = append(lines, make([]string, room-len(lines))...)
+	lines = append(lines, ink("#414868").Render(strings.Repeat("─", w)))
+	return append(lines, panel...)
+}
+
+func (m *model) body(w, h int) []string {
+	if m.ask != nil {
+		lines := prose(m.ask.detail, w, false)
+		m.offset = min(m.offset, max(0, len(lines)-max(1, h-2)))
+		if h < 3 {
+			return lines[m.offset:min(len(lines), m.offset+h)]
+		}
+		end := min(len(lines), m.offset+h-2)
+		panel := []string{gold.Bold(true).Render("需要审批") + "   " + muted.Render(fmt.Sprintf("%d–%d / %d 行", m.offset+1, end, len(lines)))}
+		panel = append(panel, lines[m.offset:end]...)
+		return m.withPanel(w, h, panel)
+	}
+	opts := m.options()
+	if len(opts) > 0 || m.sessions != nil {
+		title := "选择命令"
+		if m.sessions != nil {
+			title = "切换会话 · 输入关键词筛选"
+		}
+		lines := []string{violet.Bold(true).Render(title)}
+		limit := min(h, 8)
+		start := max(0, m.selected-limit+2)
+		for i := start; i < len(opts) && len(lines) < limit; i++ {
+			c := opts[i]
+			prefix := "  "
+			style := muted
+			if i == m.selected {
+				prefix = "› "
+				style = cyan.Bold(true)
+			}
+			lines = append(lines, style.Render(prefix+fmt.Sprintf("%-13s", single(c.cmd)))+"   "+single(c.hint))
+		}
+		return m.withPanel(w, h, lines)
+	}
+	if len(m.items) == 0 {
+		pad := strings.Repeat(" ", max(0, (w-32)/2))
+		mark := blue.Render("╱") + cyan.Render("╱") + violet.Render("╱")
+		return []string{pad + mark + "  " + violet.Bold(true).Render("e-agent"), "", pad + "今天想在这个项目里做什么？", "", pad + cyan.Render("/sessions") + "    恢复会话", pad + cyan.Render("/skills") + "      查看项目技能", pad + cyan.Render("/help") + "        键盘操作"}
+	}
+	lines := m.transcript(w)
+	m.offset = min(m.offset, max(0, len(lines)-h))
+	end := len(lines) - m.offset
+	return lines[max(0, end-h):end]
+}
+func (m *model) View() tea.View {
+	w := max(1, m.width-4)
+	status := mint.Render("● 就绪")
+	if m.busy {
+		status = cyan.Render("● 执行中")
+	}
+	if m.offset > 0 && m.ask == nil {
+		status = gold.Render("回看中 · Esc 返回")
+	}
+	if m.cancelling {
+		status = gold.Render("正在取消")
+	}
+	header := pair(violet.Bold(true).Render("e-agent")+"   "+muted.Render(ansi.Truncate(single(m.root), max(1, w-28), "…")), status, w)
+	rule := ink("#414868").Render(strings.Repeat("─", w))
+	hint := "Enter 发送   Alt+Enter 换行   / 命令   Ctrl+O 工具   PgUp 回看"
+	if m.busy {
+		hint = "Enter 补充   Tab 排队   Esc 取消   Ctrl+O 工具   PgUp 回看"
+	}
+	if len(m.options()) > 0 || m.sessions != nil {
+		hint = "↑↓ 选择   Enter 确认   Esc 返回"
+	}
+	stats := ""
+	if m.tokens > 0 {
+		stats = fmt.Sprintf("本轮 %d tokens", m.tokens)
+	}
+	if m.window > 0 {
+		stats += fmt.Sprintf("   上下文约 %d%%", 100*m.estimate/m.window)
+	}
+	footer := []string{rule}
+	for i, line := range strings.Split(m.editor.View(), "\n") {
+		prefix := "  "
+		if i == 0 {
+			prefix = cyan.Bold(true).Render("› ")
+		}
+		footer = append(footer, prefix+line)
+	}
+	footer = append(footer, rule, pair(blue.Render(single(m.name)), muted.Render(stats), w), muted.Render(hint))
+	if m.notice != "" {
+		footer = append(footer, gold.Render(single(m.notice)))
+	}
+	if q := m.ask; q != nil {
+		header = pair(violet.Bold(true).Render("e-agent")+"   "+muted.Render(single(m.root)), gold.Render("等待确认"), w)
+		yes, no := "  允许一次  ", red.Bold(true).Render("[ 拒绝 ]")
+		if q.allow {
+			yes = mint.Bold(true).Render("[ 允许一次 ]")
+			no = "  拒绝  "
+		}
+		footer = []string{rule, yes + "    " + no, muted.Render("← → 选择   Enter 确认   Esc 拒绝   ↑↓ 滚动   Ctrl+C 取消")}
+	}
+	h := m.height - len(footer) - 2
+	var lines []string
+	if h < 1 || w < 20 {
+		lines = []string{"请放大终端窗口", "Ctrl+C 取消或退出"}
+	} else {
+		lines = []string{header, rule}
+		body := m.body(w, h)
+		pad := h - len(body)
+		if m.ask == nil && len(m.items) == 0 && len(m.options()) == 0 && m.sessions == nil {
+			top := pad / 2
+			lines = append(lines, make([]string, top)...)
+			pad -= top
+		}
+		if m.ask != nil || len(m.options()) > 0 || m.sessions != nil {
+			lines = append(lines, make([]string, pad)...)
+			pad = 0
+		}
+		lines = append(lines, body...)
+		lines = append(lines, make([]string, pad)...)
+		lines = append(lines, footer...)
+	}
+	for len(lines) < m.height {
+		lines = append(lines, "")
+	}
+	lines = lines[:m.height]
+	for i, s := range lines {
+		lines[i] = ansi.Truncate("  "+s, m.width, "…")
+	}
+	v := tea.NewView(strings.Join(lines, "\n"))
+	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
+	return v
+}

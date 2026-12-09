@@ -1,0 +1,22 @@
+name: e-agent
+services:
+  agent:
+    image: e-agent:local
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    stdin_open: true
+    tty: true
+    environment:
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.deepseek.com}
+      OPENAI_MODEL: ${OPENAI_MODEL:-deepseek-v4-flash}
+      EAGENT_STREAM: ${EAGENT_STREAM:-1}
+      EAGENT_PLAIN: ${EAGENT_PLAIN:-0}
+    volumes:
+      - work:/workspace
+      - config:/root/.config/eagent
+volumes:
+  work:
+    name: ${EAGENT_WORK_VOLUME:-e-agent-work}
+  config:
+    name: ${EAGENT_CONFIG_VOLUME:-e-agent-config}

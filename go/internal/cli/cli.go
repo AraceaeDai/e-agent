@@ -10,8 +10,10 @@ import (
 	"eagent/extensions/mcp"
 	"eagent/extensions/plugin"
 	"eagent/internal/fileio"
+	"eagent/internal/tui"
 	"eagent/providers/openai"
 	"eagent/sdk"
+	"github.com/charmbracelet/x/term"
 )
 
 func Run(in io.Reader, out io.Writer) {
@@ -54,11 +56,13 @@ func Run(in io.Reader, out io.Writer) {
 }
 
 func repl(a *sdk.Agent, in io.Reader, out io.Writer) {
-	interactive := false
-	if f, ok := in.(*os.File); ok {
-		if info, err := f.Stat(); err == nil {
-			interactive = info.Mode()&os.ModeCharDevice != 0
+	stdin, okIn := in.(*os.File)
+	stdout, okOut := out.(*os.File)
+	if okIn && okOut && term.IsTerminal(stdin.Fd()) && term.IsTerminal(stdout.Fd()) && os.Getenv("EAGENT_PLAIN") != "1" && os.Getenv("TERM") != "dumb" {
+		if err := tui.Run(a, in, out, func(s string) string { return local(a, s) }); err != nil {
+			fmt.Fprintln(out, err)
 		}
+		return
 	}
-	console(a, in, out, interactive)
+	console(a, in, out, okIn && term.IsTerminal(stdin.Fd()))
 }

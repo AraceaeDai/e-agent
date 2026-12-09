@@ -21,6 +21,23 @@ go build -o "$env:TEMP/eagent.exe" ./cmd/eagent
 
 无模型配置也可以使用本地命令。输入 `/help` 查看列表，`/sessions` 查找记录，`/resume <id>` 恢复，`/new` 新建。用 `/skills` 和 `/skill <name>` 选择说明，`/compact` 压缩发送给模型的历史。退出用 `/exit`。
 
+## 交互终端
+
+在交互终端中启动时默认全屏显示。输入或输出重定向时使用逐行模式。设置 `EAGENT_PLAIN=1` 可手动切回逐行模式。
+
+| 操作 | 按键 |
+| --- | --- |
+| 发送、换行 | Enter、Alt+Enter |
+| 搜索命令 | 输入 `/`，用方向键选择，Enter 确认 |
+| 切换会话 | `/sessions`，可按会话编号或摘要筛选 |
+| 查看工具详情 | Ctrl+O 展开或折叠 |
+| 回看消息 | 鼠标滚轮或 PgUp、PgDn |
+| 运行中补充指令、排队 | Enter、Tab |
+| 工具审批 | 默认拒绝。按 ← 选择允许一次，Enter 确认。Esc 拒绝 |
+| 中断任务 | Ctrl+C。空闲时按 Ctrl+C 退出 |
+
+底部显示模型名、服务端报告的本轮用量和最近一次请求的上下文占用估算。工具结果可以展开查看。命令记录属于会话，可能来自上一轮。
+
 ## 流式响应和运行控制
 
 默认使用普通请求。若服务支持 Chat Completions SSE 和 `stream_options.include_usage`，启动前设置 `$env:EAGENT_STREAM = "1"`。终端逐段显示文本，有用量时显示服务报告的 token 数。断流时本次未完成的回复不会进入历史，也不会执行其中的工具。
@@ -33,7 +50,7 @@ go build -o "$env:TEMP/eagent.exe" ./cmd/eagent
 | `/follow 再总结改动` | 当前任务回答后继续处理 |
 | `/cancel` 或 Ctrl+C | 请求取消，结束后列出尚未处理的输入 |
 
-等待审批时，输入 `y` 才批准，输入 `/cancel` 可取消本轮。管道脚本仍按顺序读取任务和审批。取消不会撤销已完成的外部操作。
+逐行模式等待审批时，输入 `y` 才批准，输入 `/cancel` 可取消本轮。管道脚本仍按顺序读取任务和审批。取消不会撤销已完成的外部操作。
 
 ## 权限与数据
 
@@ -45,6 +62,6 @@ go build -o "$env:TEMP/eagent.exe" ./cmd/eagent
 
 ## 在 Docker 中运行原生测试
 
-启动 Docker 的 Linux 引擎后，在仓库根目录用 PowerShell 执行 `./scripts/test-docker.ps1`。首次运行需要下载 Go 镜像。容器只读挂载 Go 源码，在临时副本中执行 `go vet` 和完整测试，测试期间禁用容器网络。
+参阅[容器部署与配置](../deploy/docker/README.md)。在仓库根目录运行 `./scripts/test-docker.ps1`。首次构建需要联网获取镜像与依赖。静态检查、竞态测试和部署验收在断网环境执行。
 
 检查输出中是否有 `--- PASS: TestRepair`。该用例使用固定模型，实际启动 Go 子进程，验证示例项目修复前失败、修复后通过，并检查会话恢复。

@@ -1,0 +1,6 @@
+**
+!go/go.mod
+!go/go.sum
+!go/**/*.go
+!go/testdata/calculator/go.mod
+!deploy/docker/entrypoint.sh

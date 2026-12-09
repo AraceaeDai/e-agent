@@ -2,7 +2,7 @@
 
 e-agent 在一个进程内运行。终端负责接收输入，`Agent.Run` 驱动模型和工具交替工作，`Session` 保存跨轮次的历史。读源码时，建议先看 [Run](../go/sdk/runtime/run.go) 和 [通用循环](../go/sdk/core/loop.go)和[编码适配器](../go/sdk/runtime/core_adapter.go)，再分别跟进模型请求和工具执行。
 
-[主模块](../go/go.mod)采用单模块、多包结构。外部应用导入 [eagent/sdk](../go/sdk/sdk.go)。命令入口通过 internal/cli 调用同一个 SDK。下图展示运行时调用关系。
+[主模块](../go/go.mod)采用单模块、多包结构。外部应用导入 [eagent/sdk](../go/sdk/sdk.go)。命令入口通过 internal/cli 调用同一个 SDK。交互终端使用 [internal/tui](../go/internal/tui/app.go)，重定向使用逐行模式。全屏界面通过[事件桥接](../go/internal/tui/bridge.go)接收增量和审批请求，运行期间只有工作协程访问会话。下图展示运行时调用关系。
 
 ```mermaid
 flowchart TD

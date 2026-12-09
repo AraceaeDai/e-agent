@@ -10,7 +10,20 @@
 - [查看每天的规格与验收场景](docs/tutorial/go-14-days/README.md)
 - [运行和配置 Go 版](go/README.md)
 
-使用 Go 1.25 或更高版本，在可信的练习目录中使用。命令和外部服务具有当前用户的本机权限。
+## Docker 启动
+
+在仓库根目录执行以下命令。首次使用时在终端录入 DeepSeek 密钥。
+
+```sh
+docker compose -f deploy/docker/compose.yaml build
+docker compose -f deploy/docker/compose.yaml run --rm agent setup
+```
+
+已有配置时省略 `setup`。工作区和会话保存在命名卷。参阅[容器部署与配置](deploy/docker/README.md)。
+
+## 本地 Go 启动
+
+使用 Go 1.25.4 或更高版本，在可信的练习目录中使用。命令和外部服务具有当前用户的本机权限。
 
 ```sh
 cd go

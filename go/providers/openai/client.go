@@ -49,19 +49,7 @@ func request(ctx context.Context, q model.Request, stream bool, emit func(model.
 	if key == "" || q.Model == "" {
 		return fail("set OPENAI_MODEL and OPENAI_API_KEY")
 	}
-	var payload any = q
-	if stream {
-		// Request has its own JSON encoder. Keep the streaming envelope separate.
-		var fields map[string]json.RawMessage
-		raw, err := json.Marshal(q)
-		if err != nil || json.Unmarshal(raw, &fields) != nil {
-			return fail("invalid request")
-		}
-		fields["stream"] = json.RawMessage("true")
-		fields["stream_options"] = json.RawMessage(`{"include_usage":true}`)
-		payload = fields
-	}
-	b, e := json.Marshal(payload)
+	b, e := requestBody(q, base, stream)
 	if e != nil {
 		return fail("invalid request")
 	}
@@ -110,4 +98,28 @@ func request(ctx context.Context, q model.Request, stream bool, emit func(model.
 	}
 	m.Text = strings.ReplaceAll(m.Text, key, "[redacted]")
 	return m, nil
+}
+
+// Keep provider-specific options out of the shared model protocol.
+// The session does not retain reasoning content across tool calls.
+func requestBody(q model.Request, base string, stream bool) ([]byte, error) {
+	endpoint := strings.TrimRight(base, "/")
+	deepseek := endpoint == "https://api.deepseek.com" || endpoint == "https://api.deepseek.com/v1"
+	raw, err := json.Marshal(q)
+	if err != nil || (!stream && !deepseek) {
+		return raw, err
+	}
+	// Request.MarshalJSON removes local usage metadata from history.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	if deepseek {
+		fields["thinking"] = json.RawMessage(`{"type":"disabled"}`)
+	}
+	if stream {
+		fields["stream"] = json.RawMessage("true")
+		fields["stream_options"] = json.RawMessage(`{"include_usage":true}`)
+	}
+	return json.Marshal(fields)
 }

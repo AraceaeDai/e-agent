@@ -3,24 +3,28 @@
 param([string]$Image = 'golang:1.25.4')
 
 $ErrorActionPreference = 'Stop'
-$source = (Resolve-Path (Join-Path $PSScriptRoot '../go')).Path
-if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
-    throw 'Docker CLI not found. Install Docker Desktop and start its Linux engine.'
-}
-$engine = docker info --format '{{.OSType}}'
-if ($LASTEXITCODE -ne 0 -or $engine -ne 'linux') {
-    throw 'A running Linux Docker engine is required.'
-}
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$file = Join-Path $root 'deploy/docker/Dockerfile'
+$smoke = Join-Path $root 'deploy/docker/smoke.sh'
+$buildArgs = @('--progress=plain', '--build-arg', "GO_IMAGE=$Image", '-f', $file)
+docker buildx build @buildArgs --target test --no-cache-filter test --output type=cacheonly $root
+if ($LASTEXITCODE) { throw 'Docker vet or race tests failed.' }
 
-# Copy into the ephemeral container so the tests use Linux filesystem semantics.
-$test = @"
-set -eu
-cp -R /src/. /tmp/eagent
-cd /tmp/eagent
-go version
-go env GOOS GOARCH
-go vet ./...
-go test -count=1 -v ./...
-"@
-docker run --rm --network none --mount "type=bind,source=$source,target=/src,readonly" $Image sh -ec ($test.Replace("`r", ''))
-if ($LASTEXITCODE -ne 0) { throw "Docker tests failed (exit $LASTEXITCODE)." }
+# Use disposable volumes and a fake credential. Never read the developer's config.
+$id = "eagent-check-$([guid]::NewGuid())"
+$tag = "e-agent:$id"
+docker buildx build @buildArgs --target runtime --load -t $tag $root
+if ($LASTEXITCODE) { throw 'Runtime image build failed.' }
+$runArgs = @('--rm', '--network', 'none', '-v', "${id}-work:/workspace",
+    '-v', "${id}-config:/root/.config/eagent", '-v', "${smoke}:/smoke.sh:ro",
+    '--entrypoint', 'bash', $tag, '/smoke.sh')
+try {
+    docker run @runArgs setup
+    if ($LASTEXITCODE) { throw 'Interactive setup failed.' }
+    docker run @runArgs check
+    if ($LASTEXITCODE) { throw 'Volume recovery or endpoint isolation failed.' }
+    Write-Host 'PASS: Docker setup, workspace, session recovery and credential isolation'
+} finally {
+    docker volume rm "$id-work" "$id-config" | Out-Null
+    docker image rm $tag | Out-Null
+}
