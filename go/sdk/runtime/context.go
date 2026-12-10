@@ -25,12 +25,14 @@ func (a *Agent) complete(ctx context.Context, rules model.Message, q []model.Mes
 	r := build()
 	if full(r) {
 		a.emit(event.Event{Kind: event.CompactRequested, Text: "local budget"})
-		if e := a.Compact(ctx); e != nil {
-			return model.Message{}, fmt.Errorf("%w: %v", model.ErrWindow, e)
-		}
-		r = build()
-		if full(r) {
-			return model.Message{}, model.ErrWindow
+		for {
+			if e := a.Compact(ctx); e != nil {
+				return model.Message{}, fmt.Errorf("%w: %v", model.ErrWindow, e)
+			}
+			r = build()
+			if !full(r) {
+				break
+			}
 		}
 	}
 	started := false
