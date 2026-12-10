@@ -10,7 +10,7 @@ import (
 
 func (a *Agent) record(c model.Call, m model.Message) {
 	switch c.Fn.Name {
-	case "edit_file":
+	case "edit_file", "write_file":
 		if !strings.HasPrefix(m.Text, "error:") {
 			a.Edited = true
 			a.LastCommand = ""
