@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -50,46 +51,253 @@ func Schema(fields string) Args {
 }
 
 func valid(s Args, v any) bool {
-	switch s["type"] {
-	case "object":
-		p, ok := v.(Args)
-		if !ok || p == nil {
+	if len(s) == 0 {
+		return true
+	}
+	if anyOf, ok := s["anyOf"]; ok {
+		subs, ok := schemaList(anyOf)
+		if !ok || len(subs) == 0 {
 			return false
 		}
-		props, _ := s["properties"].(Args)
-		req, _ := s["required"].([]any)
+		matched := false
+		for _, sub := range subs {
+			if valid(sub, v) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	if oneOf, ok := s["oneOf"]; ok {
+		subs, ok := schemaList(oneOf)
+		if !ok || len(subs) == 0 {
+			return false
+		}
+		matched := 0
+		for _, sub := range subs {
+			if valid(sub, v) {
+				matched++
+			}
+		}
+		if matched != 1 {
+			return false
+		}
+	}
+	if enumRaw, ok := s["enum"]; ok {
+		if !matchEnum(enumRaw, v) {
+			return false
+		}
+	}
+	if t, ok := s["type"]; ok {
+		if !matchType(t, v) {
+			return false
+		}
+	}
+	if p, ok := asObject(v); ok {
+		if !validObject(s, p) {
+			return false
+		}
+	}
+	if xs, ok := v.([]any); ok {
+		if !validArray(s, xs) {
+			return false
+		}
+	}
+	return true
+}
+
+func schemaList(raw any) ([]Args, bool) {
+	switch xs := raw.(type) {
+	case []Args:
+		return xs, true
+	case []any:
+		out := make([]Args, 0, len(xs))
+		for _, x := range xs {
+			sub, ok := x.(Args)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, sub)
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}
+
+func matchEnum(raw any, v any) bool {
+	switch xs := raw.(type) {
+	case []any:
+		for _, x := range xs {
+			if jsonEqual(x, v) {
+				return true
+			}
+		}
+	case []string:
+		s, ok := v.(string)
+		if !ok {
+			return false
+		}
+		for _, x := range xs {
+			if x == s {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func jsonEqual(a, b any) bool {
+	if fa, ok := toFloat(a); ok {
+		if fb, ok := toFloat(b); ok {
+			return fa == fb
+		}
+		return false
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+func toFloat(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, !math.IsNaN(n) && !math.IsInf(n, 0)
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	default:
+		return 0, false
+	}
+}
+
+func asObject(v any) (Args, bool) {
+	p, ok := v.(Args)
+	return p, ok && p != nil
+}
+
+func matchType(t any, v any) bool {
+	switch spec := t.(type) {
+	case string:
+		return matchSingleType(spec, v)
+	case []any:
+		for _, item := range spec {
+			s, ok := item.(string)
+			if ok && matchSingleType(s, v) {
+				return true
+			}
+		}
+		return false
+	case []string:
+		for _, s := range spec {
+			if matchSingleType(s, v) {
+				return true
+			}
+		}
+		return false
+	default:
+		return false
+	}
+}
+
+func matchSingleType(name string, v any) bool {
+	switch name {
+	case "object":
+		_, ok := asObject(v)
+		return ok
+	case "string":
+		_, ok := v.(string)
+		return ok
+	case "integer":
+		f, ok := toFloat(v)
+		return ok && math.Trunc(f) == f
+	case "number":
+		_, ok := toFloat(v)
+		return ok
+	case "boolean":
+		_, ok := v.(bool)
+		return ok
+	case "array":
+		_, ok := v.([]any)
+		return ok
+	case "null":
+		return v == nil
+	default:
+		return false
+	}
+}
+
+func validObject(s Args, p Args) bool {
+	switch req := s["required"].(type) {
+	case []any:
 		for _, k := range req {
 			if _, ok := p[fmt.Sprint(k)]; !ok {
 				return false
 			}
 		}
-		for k, x := range p {
-			sub, ok := props[k].(Args)
-			if !ok || !valid(sub, x) {
+	case []string:
+		for _, k := range req {
+			if _, ok := p[k]; !ok {
 				return false
 			}
 		}
+	}
+	props, _ := s["properties"].(Args)
+	ap, hasAP := s["additionalProperties"]
+	for k, x := range p {
+		if rawProp, exists := props[k]; exists {
+			switch sub := rawProp.(type) {
+			case Args:
+				if !valid(sub, x) {
+					return false
+				}
+			case bool:
+				if !sub {
+					return false
+				}
+			default:
+				return false
+			}
+			continue
+		}
+		if !hasAP {
+			continue
+		}
+		switch extra := ap.(type) {
+		case bool:
+			if !extra {
+				return false
+			}
+		case Args:
+			if !valid(extra, x) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func validArray(s Args, xs []any) bool {
+	items, hasItems := s["items"]
+	if !hasItems {
 		return true
-	case "string":
-		_, ok := v.(string)
-		return ok
-	case "integer", "number":
-		f, ok := v.(float64)
-		return ok && (s["type"] == "number" || math.Trunc(f) == f)
-	case "boolean":
-		_, ok := v.(bool)
-		return ok
-	case "array":
-		xs, ok := v.([]any)
-		sub, _ := s["items"].(Args)
+	}
+	switch sub := items.(type) {
+	case Args:
 		for _, x := range xs {
 			if !valid(sub, x) {
 				return false
 			}
 		}
-		return ok
+		return true
+	case bool:
+		return sub || len(xs) == 0
+	default:
+		return false
 	}
-	return false
 }
 
 func (r Registry) Definitions() []Args {
@@ -114,7 +322,7 @@ func (r Registry) Exec(ctx context.Context, c model.Call, approve policy.Approve
 		return bad("unknown tool")
 	}
 	var p Args
-	if c.ID == "" || json.Unmarshal([]byte(c.Fn.Arguments), &p) != nil || !valid(t.Schema, p) {
+	if c.ID == "" || json.Unmarshal([]byte(c.Fn.Arguments), &p) != nil || p == nil || !valid(t.Schema, p) {
 		return bad("invalid arguments")
 	}
 	if t.Risk {

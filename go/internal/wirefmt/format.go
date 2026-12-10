@@ -1,12 +1,26 @@
 package wirefmt
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"unicode/utf8"
+)
 
 func Encode(x any) string { b, _ := json.Marshal(x); return string(b) }
 
 func Clip(s string) string {
-	if len(s) > 16000 {
-		return s[:16000] + " [truncated]"
+	return ClipLimit(s, 16000)
+}
+
+func ClipLimit(s string, maxBytes int) string {
+	if maxBytes < 0 {
+		maxBytes = 0
 	}
-	return s
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + " [truncated]"
 }
