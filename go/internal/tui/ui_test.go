@@ -33,17 +33,93 @@ func TestLayout(t *testing.T) {
 	}
 }
 func TestApproval(t *testing.T) {
-	for _, allow := range []bool{false, true} {
-		m := newModel(sdk.NewAt(t.TempDir()), nil)
-		a := &approval{detail: "run", reply: make(chan bool, 1)}
-		m.ask = a
-		if allow {
-			m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+	cases := []struct {
+		name string
+		keys []tea.KeyPressMsg
+		want sdk.ApprovalDecision
+	}{
+		{name: "default enter denies", keys: []tea.KeyPressMsg{{Code: tea.KeyEnter}}, want: sdk.Deny},
+		{name: "esc denies", keys: []tea.KeyPressMsg{{Code: tea.KeyEsc}}, want: sdk.Deny},
+		{name: "n denies", keys: []tea.KeyPressMsg{{Code: 'n', Text: "n"}}, want: sdk.Deny},
+		{name: "y allows once", keys: []tea.KeyPressMsg{{Code: 'y', Text: "y"}}, want: sdk.AllowOnce},
+		{name: "a allows session", keys: []tea.KeyPressMsg{{Code: 'a', Text: "a"}}, want: sdk.AllowSession},
+		{name: "left enter allows session", keys: []tea.KeyPressMsg{{Code: tea.KeyLeft}, {Code: tea.KeyEnter}}, want: sdk.AllowSession},
+		{name: "left left enter allows once", keys: []tea.KeyPressMsg{{Code: tea.KeyLeft}, {Code: tea.KeyLeft}, {Code: tea.KeyEnter}}, want: sdk.AllowOnce},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newModel(sdk.NewAt(t.TempDir()), nil)
+			defer m.close()
+			a := &approval{
+				req:   sdk.ApprovalRequest{Tool: "edit_file", Source: "/repo", Preview: "--- a/x.go\n+++ b/x.go"},
+				reply: make(chan sdk.ApprovalDecision, 1),
+			}
+			m.ask = a
+			v := m.View().Content
+			if !strings.Contains(v, "edit_file") || !strings.Contains(v, "--- a/x.go") {
+				t.Fatalf("expected tool name and preview in approval view, got:\n%s", v)
+			}
+			for _, k := range tc.keys {
+				m.Update(k)
+			}
+			if got := <-a.reply; got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestStructuredApprovalSessionAllowSkipsSecondPrompt(t *testing.T) {
+	a := sdk.NewAt(t.TempDir())
+	runs := 0
+	a.Tools["probe"] = sdk.Tool{
+		Source: "/repo",
+		Schema: tool.Schema(""),
+		Risk:   true,
+		Preview: func(sdk.Args) (string, error) {
+			return "probe-diff-preview", nil
+		},
+		Run: func(context.Context, sdk.Args) (string, error) {
+			runs++
+			return "ok", nil
+		},
+	}
+	step := 0
+	a.Model = func(context.Context, sdk.Request) (sdk.Message, error) {
+		step++
+		switch step {
+		case 1:
+			return sdk.Message{Role: "assistant", Calls: []sdk.Call{{ID: "c1", Fn: sdk.Function{Name: "probe", Arguments: "{}"}}}}, nil
+		case 2:
+			return sdk.Message{Role: "assistant", Calls: []sdk.Call{{ID: "c2", Fn: sdk.Function{Name: "probe", Arguments: "{}"}}}}, nil
+		default:
+			return sdk.Message{Role: "assistant", Text: "all done"}, nil
 		}
-		m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-		if <-a.reply != allow {
-			t.Fatal("wrong decision")
+	}
+
+	m := newModel(a, nil)
+	cmd := m.start("run twice")
+	prompts := 0
+	for m.busy {
+		_, cmd = m.Update(cmd())
+		if m.ask != nil {
+			prompts++
+			if m.ask.req.Tool != "probe" || m.ask.req.Preview != "probe-diff-preview" {
+				t.Fatalf("unexpected structured approval request: %+v", m.ask.req)
+			}
+			m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
 		}
+	}
+	m.close()
+
+	if prompts != 1 {
+		t.Fatalf("expected 1 prompt with AllowSession, got %d", prompts)
+	}
+	if runs != 2 {
+		t.Fatalf("expected 2 tool executions, got %d", runs)
+	}
+	if a.Policy != nil {
+		t.Fatal("expected TUI-owned Policy to be restored on close")
 	}
 }
 func TestRun(t *testing.T) {

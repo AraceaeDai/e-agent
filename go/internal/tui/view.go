@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"eagent/sdk"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -149,13 +150,24 @@ func (m *model) withPanel(w, h int, panel []string) []string {
 
 func (m *model) body(w, h int) []string {
 	if m.ask != nil {
-		lines := prose(m.ask.detail, w, false)
+		title := "需要审批"
+		if m.ask.req.Tool != "" {
+			title += " · " + single(m.ask.req.Tool)
+		}
+		content := m.ask.req.Preview
+		if content == "" {
+			content = m.ask.req.EffectiveDetail()
+		}
+		if m.ask.req.Source != "" && !strings.Contains(content, m.ask.req.Source) {
+			content = "来源: " + m.ask.req.Source + "\n" + content
+		}
+		lines := prose(content, w, false)
 		m.offset = min(m.offset, max(0, len(lines)-max(1, h-2)))
 		if h < 3 {
 			return lines[m.offset:min(len(lines), m.offset+h)]
 		}
 		end := min(len(lines), m.offset+h-2)
-		panel := []string{gold.Bold(true).Render("需要审批") + "   " + muted.Render(fmt.Sprintf("%d–%d / %d 行", m.offset+1, end, len(lines)))}
+		panel := []string{gold.Bold(true).Render(title) + "   " + muted.Render(fmt.Sprintf("%d–%d / %d 行", m.offset+1, end, len(lines)))}
 		panel = append(panel, lines[m.offset:end]...)
 		return m.withPanel(w, h, panel)
 	}
@@ -232,12 +244,18 @@ func (m *model) View() tea.View {
 	}
 	if q := m.ask; q != nil {
 		header = pair(violet.Bold(true).Render("e-agent")+"   "+muted.Render(single(m.root)), gold.Render("等待确认"), w)
-		yes, no := "  允许一次  ", red.Bold(true).Render("[ 拒绝 ]")
-		if q.allow {
-			yes = mint.Bold(true).Render("[ 允许一次 ]")
-			no = "  拒绝  "
+		once := "  允许一次 (y)  "
+		always := "  本会话允许 (a)  "
+		no := "  拒绝 (n)  "
+		switch q.choice {
+		case sdk.AllowOnce:
+			once = mint.Bold(true).Render("[ 允许一次 (y) ]")
+		case sdk.AllowSession:
+			always = cyan.Bold(true).Render("[ 本会话允许 (a) ]")
+		default:
+			no = red.Bold(true).Render("[ 拒绝 (n) ]")
 		}
-		footer = []string{rule, yes + "    " + no, muted.Render("← → 选择   Enter 确认   Esc 拒绝   ↑↓ 滚动   Ctrl+C 取消")}
+		footer = []string{rule, once + "  " + always + "  " + no, muted.Render("y 允许一次   a 本会话允许   n/Esc 拒绝   ←→ 选择   Enter 确认   ↑↓ 滚动")}
 	}
 	h := m.height - len(footer) - 2
 	var lines []string

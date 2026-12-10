@@ -3,7 +3,10 @@ package tool
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
+
+	"eagent/sdk/policy"
 )
 
 func unmarshalArgs(t *testing.T, raw string) any {
@@ -248,5 +251,63 @@ func TestExecRejectsNullObjectArguments(t *testing.T) {
 	m = r.Exec(context.Background(), call("2", "open", `{"k":"v"}`), nil)
 	if m.Text != "ok" {
 		t.Fatalf("expected ok for open object, got %q", m.Text)
+	}
+}
+
+func TestExecWithPolicy(t *testing.T) {
+	r := Registry{}
+	runs := 0
+	var gotPath string
+	if err := r.Add("write_file", Tool{
+		Source: "/repo",
+		Schema: Schema("path:string"),
+		Risk:   true,
+		Preview: func(a Args) (string, error) {
+			return "diff:" + a["path"].(string), nil
+		},
+		Run: func(_ context.Context, a Args) (string, error) {
+			runs++
+			gotPath = a["path"].(string)
+			return "written", nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Default deny without policy/approver/legacy produces no side effects.
+	denied := r.ExecWithPolicy(context.Background(), call("1", "write_file", `{"path":"a.txt"}`), nil, nil, nil)
+	if denied.Text != "error: denied" || runs != 0 {
+		t.Fatalf("expected denied with 0 runs, got %q runs=%d", denied.Text, runs)
+	}
+
+	// Cancelled context aborts before running.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cancelled := r.ExecWithPolicy(ctx, call("2", "write_file", `{"path":"a.txt"}`), policy.NewPolicy(policy.AllowToolRule("write_file")), nil, nil)
+	if !strings.Contains(cancelled.Text, "context canceled") || runs != 0 {
+		t.Fatalf("expected canceled with 0 runs, got %q runs=%d", cancelled.Text, runs)
+	}
+
+	// Structured approver receives cloned args and AllowSession avoids re-prompting.
+	pol := policy.NewPolicy()
+	prompts := 0
+	approver := func(_ context.Context, req policy.Request) (policy.Decision, error) {
+		prompts++
+		if req.Tool != "write_file" || req.Source != "/repo" || req.Preview != "diff:a.txt" {
+			t.Fatalf("unexpected request: %+v", req)
+		}
+		req.Args["path"] = "tampered.txt"
+		return policy.AllowSession, nil
+	}
+	m1 := r.ExecWithPolicy(context.Background(), call("3", "write_file", `{"path":"a.txt"}`), pol, approver, nil)
+	if m1.Text != "written" || gotPath != "a.txt" {
+		t.Fatalf("first exec failed: msg=%q gotPath=%q", m1.Text, gotPath)
+	}
+	m2 := r.ExecWithPolicy(context.Background(), call("4", "write_file", `{"path":"b.txt"}`), pol, approver, nil)
+	if m2.Text != "written" || gotPath != "b.txt" {
+		t.Fatalf("second exec failed: msg=%q gotPath=%q", m2.Text, gotPath)
+	}
+	if prompts != 1 || runs != 2 {
+		t.Fatalf("expected 1 prompt and 2 runs, got prompts=%d runs=%d", prompts, runs)
 	}
 }

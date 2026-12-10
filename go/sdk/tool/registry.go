@@ -315,6 +315,10 @@ func (r Registry) Definitions() []Args {
 }
 
 func (r Registry) Exec(ctx context.Context, c model.Call, approve policy.Approve) model.Message {
+	return r.ExecWithPolicy(ctx, c, nil, nil, approve)
+}
+
+func (r Registry) ExecWithPolicy(ctx context.Context, c model.Call, pol *policy.Policy, approver policy.Approver, approve policy.Approve) model.Message {
 	m := model.Message{Role: "tool", ID: c.ID}
 	bad := func(e any) model.Message { m.Text = fmt.Sprint("error: ", e); return m }
 	t, ok := r[c.Fn.Name]
@@ -325,17 +329,27 @@ func (r Registry) Exec(ctx context.Context, c model.Call, approve policy.Approve
 	if c.ID == "" || json.Unmarshal([]byte(c.Fn.Arguments), &p) != nil || p == nil || !valid(t.Schema, p) {
 		return bad("invalid arguments")
 	}
+	if ctx.Err() != nil {
+		return bad(ctx.Err())
+	}
 	if t.Risk {
-		detail := c.Fn.Arguments
+		preview := c.Fn.Arguments
 		if t.Preview != nil {
 			var e error
-			detail, e = t.Preview(p)
+			preview, e = t.Preview(p)
 			if e != nil {
 				return bad(e)
 			}
 		}
-		if approve == nil || !approve(t.Source+" "+c.Fn.Name+" "+detail) {
-			return bad("denied")
+		req := policy.Request{
+			Tool:    c.Fn.Name,
+			Source:  t.Source,
+			Args:    cloneArgs(p),
+			Preview: preview,
+			Detail:  t.Source + " " + c.Fn.Name + " " + preview,
+		}
+		if err := policy.CheckRequest(ctx, pol, approver, approve, req); err != nil {
+			return bad(err)
 		}
 	}
 	if ctx.Err() != nil {
@@ -347,4 +361,34 @@ func (r Registry) Exec(ctx context.Context, c model.Call, approve policy.Approve
 	}
 	m.Text = v
 	return m
+}
+
+func cloneArgs(src Args) map[string]any {
+	if src == nil {
+		return nil
+	}
+	dst := make(map[string]any, len(src))
+	for k, v := range src {
+		dst[k] = cloneValue(v)
+	}
+	return dst
+}
+
+func cloneValue(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		dst := make(map[string]any, len(x))
+		for k, val := range x {
+			dst[k] = cloneValue(val)
+		}
+		return dst
+	case []any:
+		dst := make([]any, len(x))
+		for i, val := range x {
+			dst[i] = cloneValue(val)
+		}
+		return dst
+	default:
+		return v
+	}
 }

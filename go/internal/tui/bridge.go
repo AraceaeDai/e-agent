@@ -11,9 +11,9 @@ import (
 )
 
 type approval struct {
-	detail string
-	reply  chan bool
-	allow  bool
+	req    sdk.ApprovalRequest
+	reply  chan sdk.ApprovalDecision
+	choice sdk.ApprovalDecision
 }
 type finished struct {
 	result  sdk.Result
@@ -31,7 +31,13 @@ func (m *model) wait() tea.Cmd {
 		}
 	}
 }
-func (m *model) close() { m.stop(); m.work.Wait() }
+func (m *model) close() {
+	m.stop()
+	m.work.Wait()
+	if m.ownsPolicy {
+		m.agent.Policy = nil
+	}
+}
 
 // The worker owns the session until finished. Only concurrent control methods
 // may be called from the UI while it runs.
@@ -58,20 +64,33 @@ func (m *model) start(input string) tea.Cmd {
 	go func() {
 		defer m.work.Done()
 		defer cancel()
-		oldEvent, oldApprove := a.OnEvent, a.Approve
+		oldEvent, oldApprove, oldApprover := a.OnEvent, a.Approve, a.Approver
 		a.OnEvent = func(e sdk.Event) { send(e) }
-		a.Approve = func(detail string) bool {
-			q := &approval{detail: detail, reply: make(chan bool, 1)}
+		a.Approver = func(reqCtx context.Context, req sdk.ApprovalRequest) (sdk.ApprovalDecision, error) {
+			if err := reqCtx.Err(); err != nil {
+				return sdk.Deny, err
+			}
+			q := &approval{req: req, reply: make(chan sdk.ApprovalDecision, 1)}
 			select {
 			case m.events <- q:
+			case <-reqCtx.Done():
+				return sdk.Deny, reqCtx.Err()
 			case <-ctx.Done():
-				return false
+				return sdk.Deny, ctx.Err()
 			}
 			select {
-			case yes := <-q.reply:
-				return yes && ctx.Err() == nil
+			case dec := <-q.reply:
+				if err := reqCtx.Err(); err != nil {
+					return sdk.Deny, err
+				}
+				if err := ctx.Err(); err != nil {
+					return sdk.Deny, ctx.Err()
+				}
+				return dec, nil
+			case <-reqCtx.Done():
+				return sdk.Deny, reqCtx.Err()
 			case <-ctx.Done():
-				return false
+				return sdk.Deny, ctx.Err()
 			}
 		}
 		f := finished{compact: compact}
@@ -80,7 +99,7 @@ func (m *model) start(input string) tea.Cmd {
 		} else {
 			f.result, f.err = a.Run(ctx, input)
 		}
-		a.OnEvent, a.Approve = oldEvent, oldApprove
+		a.OnEvent, a.Approve, a.Approver = oldEvent, oldApprove, oldApprover
 		send(f)
 	}()
 	return m.wait()

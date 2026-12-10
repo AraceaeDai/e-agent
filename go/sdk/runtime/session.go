@@ -14,7 +14,11 @@ func (a *Agent) Resume(id string) ([]model.Message, error) {
 	if a.control.cancel != nil {
 		return nil, ErrBusy
 	}
-	return a.Session.Restore(a.Dir, a.Root, id)
+	pending, err := a.Session.Restore(a.Dir, a.Root, id)
+	if err == nil && a.Policy != nil {
+		a.Policy.ResetSession()
+	}
+	return pending, err
 }
 
 func (a *Agent) NewSession() error {
@@ -28,5 +32,8 @@ func (a *Agent) NewSession() error {
 		return err
 	}
 	a.Session = next
+	if a.Policy != nil {
+		a.Policy.ResetSession()
+	}
 	return nil
 }

@@ -9,6 +9,7 @@ import (
 	"eagent/providers/openai"
 	"eagent/sdk/event"
 	"eagent/sdk/model"
+	"eagent/sdk/policy"
 	rt "eagent/sdk/runtime"
 	"eagent/sdk/session"
 	"eagent/sdk/tool"
@@ -37,6 +38,13 @@ type EventKind = event.EventKind
 type Status = event.Status
 type Agent = rt.Agent
 type Result = rt.Result
+type Approve = policy.Approve
+type Approver = policy.Approver
+type ApprovalRequest = policy.Request
+type ApprovalDecision = policy.Decision
+type ApprovalPolicy = policy.Policy
+type PolicyRule = policy.Rule
+type PolicyEffect = policy.RuleEffect
 
 const Completed = event.Completed
 const Failed = event.Failed
@@ -52,6 +60,12 @@ const ToolRequested = event.ToolRequested
 const ToolResult = event.ToolResult
 const Warning = event.Warning
 const RunFinished = event.RunFinished
+const Deny = policy.Deny
+const AllowOnce = policy.AllowOnce
+const AllowSession = policy.AllowSession
+const RuleAsk = policy.RuleAsk
+const RuleAllow = policy.RuleAllow
+const RuleDeny = policy.RuleDeny
 
 var ErrBusy = rt.ErrBusy
 var ErrNotRunning = rt.ErrNotRunning

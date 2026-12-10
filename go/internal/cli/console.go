@@ -12,6 +12,7 @@ import (
 	"eagent/extensions/plugin"
 	"eagent/internal/output"
 	"eagent/sdk"
+	"eagent/sdk/policy"
 )
 
 type line struct {
@@ -47,6 +48,11 @@ func (i *input) consumed(l line, out io.Writer) {
 }
 
 func console(a *sdk.Agent, in io.Reader, out io.Writer, interactive bool) {
+	prevPolicy := a.Policy
+	if a.Policy == nil {
+		a.Policy = policy.NewPolicy()
+		defer func() { a.Policy = prevPolicy }()
+	}
 	lines := &input{reader: bufio.NewReader(in)}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt)
@@ -100,23 +106,39 @@ func runTurn(a *sdk.Agent, s string, lines *input, out io.Writer, interactive bo
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	events := make(chan sdk.Event)
-	approvals := make(chan string)
-	answers := make(chan bool)
+	approvals := make(chan sdk.ApprovalRequest)
+	answers := make(chan sdk.ApprovalDecision)
 	done := make(chan outcome)
-	prevEvent, prevApprove := a.OnEvent, a.Approve
-	defer func() { a.OnEvent, a.Approve = prevEvent, prevApprove }()
+	prevEvent, prevApprove, prevApprover, prevPolicy := a.OnEvent, a.Approve, a.Approver, a.Policy
+	if a.Policy == nil {
+		a.Policy = policy.NewPolicy()
+	}
+	defer func() { a.OnEvent, a.Approve, a.Approver, a.Policy = prevEvent, prevApprove, prevApprover, prevPolicy }()
 	a.OnEvent = func(e sdk.Event) { events <- e }
-	a.Approve = func(detail string) bool {
-		select {
-		case approvals <- detail:
-		case <-ctx.Done():
-			return false
+	a.Approver = func(reqCtx context.Context, req sdk.ApprovalRequest) (sdk.ApprovalDecision, error) {
+		if err := reqCtx.Err(); err != nil {
+			return sdk.Deny, err
 		}
 		select {
-		case yes := <-answers:
-			return yes && ctx.Err() == nil
+		case approvals <- req:
+		case <-reqCtx.Done():
+			return sdk.Deny, reqCtx.Err()
 		case <-ctx.Done():
-			return false
+			return sdk.Deny, ctx.Err()
+		}
+		select {
+		case dec := <-answers:
+			if err := reqCtx.Err(); err != nil {
+				return sdk.Deny, err
+			}
+			if err := ctx.Err(); err != nil {
+				return sdk.Deny, ctx.Err()
+			}
+			return dec, nil
+		case <-reqCtx.Done():
+			return sdk.Deny, reqCtx.Err()
+		case <-ctx.Done():
+			return sdk.Deny, ctx.Err()
 		}
 	}
 	go func() { r, err := a.Run(ctx, s); done <- outcome{r, err} }()
@@ -136,17 +158,17 @@ func runTurn(a *sdk.Agent, s string, lines *input, out io.Writer, interactive bo
 				started = true
 			}
 			display.Event(e)
-		case detail := <-approvals:
-			fmt.Fprintln(out, detail)
+		case req := <-approvals:
+			fmt.Fprintln(out, req.EffectiveDetail())
 			if lines.eof {
 				select {
-				case answers <- false:
+				case answers <- sdk.Deny:
 				case <-ctx.Done():
 				}
 				continue
 			}
 			approving = true
-			fmt.Fprint(out, "Approve? [y/N] ")
+			fmt.Fprint(out, "Approve? [y/a/N] ")
 		case l := <-read:
 			lines.consumed(l, out)
 			if l.text == "/cancel" {
@@ -156,8 +178,17 @@ func runTurn(a *sdk.Agent, s string, lines *input, out io.Writer, interactive bo
 			}
 			cmd, arg, _ := strings.Cut(l.text, " ")
 			if approving && (lines.eof || !interactive || (cmd != "/steer" && cmd != "/follow")) {
+				dec := sdk.Deny
+				if l.err == nil {
+					switch strings.ToLower(strings.TrimSpace(l.text)) {
+					case "y":
+						dec = sdk.AllowOnce
+					case "a":
+						dec = sdk.AllowSession
+					}
+				}
 				select {
-				case answers <- l.err == nil && l.text == "y":
+				case answers <- dec:
 				case <-ctx.Done():
 				}
 				approving = false
@@ -181,7 +212,7 @@ func runTurn(a *sdk.Agent, s string, lines *input, out io.Writer, interactive bo
 				fmt.Fprintln(out, "queued", cmd)
 			}
 			if approving {
-				fmt.Fprint(out, "Approve? [y/N] ")
+				fmt.Fprint(out, "Approve? [y/a/N] ")
 			}
 		case v := <-done:
 			display.Finish(v.result.Text, v.result.LastCommand, v.result.Edited, v.err)

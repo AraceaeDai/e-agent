@@ -31,7 +31,7 @@ func (a *Agent) execute(ctx context.Context, c model.Call) model.Message {
 			}
 		}
 	}
-	m := a.Tools.Exec(ctx, c, a.Approve)
+	m := a.Tools.ExecWithPolicy(ctx, c, a.Policy, a.Approver, a.Approve)
 	for _, p := range a.plugins {
 		if p.After != nil {
 			if e := p.After(m); e != nil {
