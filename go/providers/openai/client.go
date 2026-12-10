@@ -6,21 +6,100 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
+	"eagent/internal/wirefmt"
 	"eagent/sdk/model"
 )
 
+const (
+	defaultBaseURL    = "https://api.openai.com/v1"
+	defaultTimeout    = 180 * time.Second
+	defaultMaxRetries = 2
+	defaultRetryBase  = 500 * time.Millisecond
+	maxRetryDelay     = 30 * time.Second
+	maxErrorBodyBytes = 64 << 10
+	maxErrorMsgBytes  = 512
+)
+
+// Keep Transport nil so callers and tests overriding http.DefaultTransport keep working.
+var defaultHTTPClient = &http.Client{
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+// Config configures an OpenAI-compatible Chat Completions client.
+type Config struct {
+	APIKey       string
+	Model        string
+	BaseURL      string
+	Timeout      time.Duration
+	MaxRetries   int // 0 defaults to 2; negative disables retries.
+	RetryBase    time.Duration
+	IncludeUsage bool
+	HTTPClient   *http.Client
+}
+
+// ConfigFromEnv builds a Config from OPENAI_* and EAGENT_STREAM_USAGE environment variables.
+func ConfigFromEnv() Config {
+	base := os.Getenv("OPENAI_BASE_URL")
+	if base == "" {
+		base = defaultBaseURL
+	}
+	return Config{
+		APIKey:       os.Getenv("OPENAI_API_KEY"),
+		Model:        os.Getenv("OPENAI_MODEL"),
+		BaseURL:      base,
+		Timeout:      defaultTimeout,
+		MaxRetries:   defaultMaxRetries,
+		RetryBase:    defaultRetryBase,
+		IncludeUsage: os.Getenv("EAGENT_STREAM_USAGE") != "0",
+	}
+}
+
+// Client calls an OpenAI-compatible Chat Completions endpoint.
+type Client struct {
+	cfg Config
+}
+
+// NewClient creates a Client with defaults applied for unset fields.
+func NewClient(cfg Config) *Client {
+	if cfg.BaseURL == "" {
+		cfg.BaseURL = defaultBaseURL
+	}
+	if cfg.Timeout <= 0 {
+		cfg.Timeout = defaultTimeout
+	}
+	if cfg.MaxRetries == 0 {
+		cfg.MaxRetries = defaultMaxRetries
+	} else if cfg.MaxRetries < 0 {
+		cfg.MaxRetries = 0
+	}
+	if cfg.RetryBase <= 0 {
+		cfg.RetryBase = defaultRetryBase
+	}
+	return &Client{cfg: cfg}
+}
+
 func Online(ctx context.Context, q model.Request) (model.Message, error) {
-	return request(ctx, q, false, nil)
+	return NewClient(ConfigFromEnv()).Online(ctx, q)
 }
 
 // Stream consumes a single Chat Completions SSE response.
 func Stream(ctx context.Context, q model.Request, emit func(model.Delta)) (model.Message, error) {
-	return request(ctx, q, true, emit)
+	return NewClient(ConfigFromEnv()).Stream(ctx, q, emit)
+}
+
+func (c *Client) Online(ctx context.Context, q model.Request) (model.Message, error) {
+	return c.request(ctx, q, false, nil)
+}
+
+func (c *Client) Stream(ctx context.Context, q model.Request, emit func(model.Delta)) (model.Message, error) {
+	return c.request(ctx, q, true, emit)
 }
 
 type usage struct {
@@ -36,45 +115,66 @@ func (u *usage) counts() *model.Usage {
 	return &model.Usage{InputTokens: u.Input, OutputTokens: u.Output, TotalTokens: u.Total}
 }
 
-func request(ctx context.Context, q model.Request, stream bool, emit func(model.Delta)) (model.Message, error) {
-	if q.Model == "" {
-		q.Model = os.Getenv("OPENAI_MODEL")
+func (c *Client) httpClient() *http.Client {
+	if c.cfg.HTTPClient != nil {
+		return c.cfg.HTTPClient
 	}
-	key := os.Getenv("OPENAI_API_KEY")
-	base := os.Getenv("OPENAI_BASE_URL")
+	return defaultHTTPClient
+}
+
+func (c *Client) request(ctx context.Context, q model.Request, stream bool, emit func(model.Delta)) (model.Message, error) {
+	if q.Model == "" {
+		q.Model = c.cfg.Model
+	}
+	key := c.cfg.APIKey
+	base := c.cfg.BaseURL
 	if base == "" {
-		base = "https://api.openai.com/v1"
+		base = defaultBaseURL
 	}
 	fail := func(s string) (model.Message, error) { return model.Message{}, errors.New(s) }
 	if key == "" || q.Model == "" {
 		return fail("set OPENAI_MODEL and OPENAI_API_KEY")
 	}
-	b, e := requestBody(q, base, stream)
+	b, e := requestBodyWithOptions(q, base, stream, c.cfg.IncludeUsage)
 	if e != nil {
 		return fail("invalid request")
 	}
-	ctx, c := context.WithTimeout(ctx, 90*time.Second)
-	defer c()
-	r, e := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(base, "/")+"/chat/completions", bytes.NewReader(b))
-	if e != nil {
-		return fail("invalid endpoint")
-	}
-	r.Header.Set("Authorization", "Bearer "+key)
-	r.Header.Set("Content-Type", "application/json")
-	resp, e := (&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(r)
-	if e != nil {
-		if ctx.Err() != nil {
-			return model.Message{}, ctx.Err()
+	ctx, cancel := context.WithTimeout(ctx, c.cfg.Timeout)
+	defer cancel()
+
+	endpoint := strings.TrimRight(base, "/") + "/chat/completions"
+	hc := c.httpClient()
+
+	var resp *http.Response
+	for attempt := 0; ; attempt++ {
+		r, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(b))
+		if err != nil {
+			return fail("invalid endpoint")
 		}
-		return fail("model connection failed")
+		r.Header.Set("Authorization", "Bearer "+key)
+		r.Header.Set("Content-Type", "application/json")
+
+		resp, err = hc.Do(r)
+		if err != nil {
+			if ctx.Err() != nil {
+				return model.Message{}, ctx.Err()
+			}
+			return fail("model connection failed")
+		}
+		if !isRetryableStatus(resp.StatusCode) || attempt >= c.cfg.MaxRetries {
+			break
+		}
+		delay := retryDelay(resp.Header.Get("Retry-After"), c.cfg.RetryBase, attempt)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxErrorBodyBytes))
+		resp.Body.Close()
+		if err := sleepContext(ctx, delay); err != nil {
+			return model.Message{}, err
+		}
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		var v struct{ Error struct{ Code string } }
-		if json.NewDecoder(resp.Body).Decode(&v) == nil && v.Error.Code == "context_length_exceeded" {
-			return model.Message{}, model.ErrWindow
-		}
-		return fail(fmt.Sprintf("model HTTP %d", resp.StatusCode))
+
+	if resp.StatusCode != http.StatusOK {
+		return model.Message{}, parseHTTPError(resp.StatusCode, resp.Body, key)
 	}
 	if stream {
 		return readStream(ctx, resp.Body, key, emit)
@@ -100,9 +200,125 @@ func request(ctx context.Context, q model.Request, stream bool, emit func(model.
 	return m, nil
 }
 
+func isRetryableStatus(code int) bool {
+	switch code {
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
+	}
+}
+
+func retryDelay(retryAfter string, base time.Duration, attempt int) time.Duration {
+	if ra := strings.TrimSpace(retryAfter); ra != "" {
+		if secs, err := strconv.Atoi(ra); err == nil {
+			if secs <= 0 {
+				return 0
+			}
+			d := time.Duration(secs) * time.Second
+			if d > maxRetryDelay {
+				return maxRetryDelay
+			}
+			return d
+		}
+		if t, err := http.ParseTime(ra); err == nil {
+			d := time.Until(t)
+			if d <= 0 {
+				return 0
+			}
+			if d > maxRetryDelay {
+				return maxRetryDelay
+			}
+			return d
+		}
+	}
+	d := base
+	for i := 0; i < attempt; i++ {
+		if d >= maxRetryDelay/2 {
+			return maxRetryDelay
+		}
+		d *= 2
+	}
+	if d > maxRetryDelay {
+		return maxRetryDelay
+	}
+	return d
+}
+
+func sleepContext(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func parseHTTPError(status int, body io.Reader, key string) error {
+	raw, _ := io.ReadAll(io.LimitReader(body, maxErrorBodyBytes))
+	var v struct {
+		Error struct {
+			Code    any    `json:"code"`
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(raw, &v) == nil {
+		code := ""
+		if v.Error.Code != nil {
+			code = fmt.Sprint(v.Error.Code)
+		}
+		if isWindowError(code, v.Error.Type, v.Error.Message) {
+			return model.ErrWindow
+		}
+		if msg := strings.TrimSpace(v.Error.Message); msg != "" {
+			if key != "" {
+				msg = strings.ReplaceAll(msg, key, "[redacted]")
+			}
+			msg = wirefmt.ClipLimit(msg, maxErrorMsgBytes)
+			return fmt.Errorf("model HTTP %d: %s", status, msg)
+		}
+	}
+	return fmt.Errorf("model HTTP %d", status)
+}
+
+func isWindowError(code, errType, msg string) bool {
+	c := strings.ToLower(strings.TrimSpace(code))
+	t := strings.ToLower(strings.TrimSpace(errType))
+	m := strings.ToLower(strings.TrimSpace(msg))
+	for _, s := range []string{c, t} {
+		if s == "context_length_exceeded" || s == "max_tokens_exceeded" || strings.Contains(s, "context_length") {
+			return true
+		}
+	}
+	for _, sub := range []string{
+		"maximum context length",
+		"context length exceeded",
+		"too many tokens",
+		"prompt is too long",
+		"input is too long",
+		"maximum number of tokens",
+		"context_length_exceeded",
+	} {
+		if strings.Contains(m, sub) {
+			return true
+		}
+	}
+	return strings.Contains(m, "context window") && (strings.Contains(m, "exceed") || strings.Contains(m, "limit") || strings.Contains(m, "full"))
+}
+
 // Keep provider-specific options out of the shared model protocol.
 // The session does not retain reasoning content across tool calls.
 func requestBody(q model.Request, base string, stream bool) ([]byte, error) {
+	return requestBodyWithOptions(q, base, stream, true)
+}
+
+func requestBodyWithOptions(q model.Request, base string, stream, includeUsage bool) ([]byte, error) {
 	endpoint := strings.TrimRight(base, "/")
 	deepseek := endpoint == "https://api.deepseek.com" || endpoint == "https://api.deepseek.com/v1"
 	raw, err := json.Marshal(q)
@@ -119,7 +335,9 @@ func requestBody(q model.Request, base string, stream bool) ([]byte, error) {
 	}
 	if stream {
 		fields["stream"] = json.RawMessage("true")
-		fields["stream_options"] = json.RawMessage(`{"include_usage":true}`)
+		if includeUsage {
+			fields["stream_options"] = json.RawMessage(`{"include_usage":true}`)
+		}
 	}
 	return json.Marshal(fields)
 }

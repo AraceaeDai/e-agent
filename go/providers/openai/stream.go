@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 
@@ -108,7 +109,7 @@ func (a *assembly) consume(data string) error {
 	if p.Usage != nil {
 		a.usage = p.Usage.counts()
 	}
-	if len(p.Choices) == 0 && p.Usage != nil {
+	if len(p.Choices) == 0 {
 		return nil
 	}
 	if len(p.Choices) != 1 || p.Choices[0].Index != 0 || a.finish != "" {
@@ -132,6 +133,12 @@ func (a *assembly) consume(data string) error {
 	return nil
 }
 func (a *assembly) complete() (model.Message, error) {
+	switch a.finish {
+	case "length":
+		return model.Message{}, fmt.Errorf("model output truncated (finish_reason=length): %w", errStream)
+	case "content_filter":
+		return model.Message{}, fmt.Errorf("model output blocked by content filter (finish_reason=content_filter): %w", errStream)
+	}
 	if (len(a.calls) == 0 && a.finish != "stop") || (len(a.calls) > 0 && a.finish != "tool_calls") {
 		return model.Message{}, errStream
 	}
