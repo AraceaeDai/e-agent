@@ -14,6 +14,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"eagent/sdk"
+	"eagent/sdk/policy"
 	"eagent/sdk/session"
 )
 
@@ -24,21 +25,21 @@ type item struct {
 }
 type choice struct{ cmd, hint string }
 type model struct {
-	agent                      *sdk.Agent
-	local                      func(string) string
-	ctx                        context.Context
-	stop, cancel               context.CancelFunc
-	work                       sync.WaitGroup
-	events                     chan tea.Msg
-	editor                     textarea.Model
-	items                      []item
-	commands, sessions         []choice
-	width, height              int
-	offset, selected, live     int
-	estimate, window, tokens   int
-	busy, expanded, cancelling bool
-	ask                        *approval
-	notice, root, name         string
+	agent                                  *sdk.Agent
+	local                                  func(string) string
+	ctx                                    context.Context
+	stop, cancel                           context.CancelFunc
+	work                                   sync.WaitGroup
+	events                                 chan tea.Msg
+	editor                                 textarea.Model
+	items                                  []item
+	commands, sessions                     []choice
+	width, height                          int
+	offset, selected, live                 int
+	estimate, window, tokens               int
+	busy, expanded, cancelling, ownsPolicy bool
+	ask                                    *approval
+	notice, root, name                     string
 }
 
 func Run(a *sdk.Agent, in io.Reader, out io.Writer, local func(string) string) error {
@@ -55,6 +56,10 @@ func newModel(a *sdk.Agent, local func(string) string) *model {
 	ed.Placeholder = "输入任务，或按 / 选择命令"
 	ed.CharLimit = 0
 	m := &model{agent: a, local: local, ctx: ctx, stop: stop, events: make(chan tea.Msg, 64), editor: ed, live: -1, root: a.Root, name: os.Getenv("OPENAI_MODEL")}
+	if a.Policy == nil {
+		a.Policy = policy.NewPolicy()
+		m.ownsPolicy = true
+	}
 	if m.name == "" {
 		m.name = "未配置模型"
 	}
@@ -133,7 +138,7 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 	case "/exit":
 		return tea.Quit
 	case "/help":
-		m.add("操作", "/ 打开命令列表   ↑↓ 选择   Enter 确认\nAlt+Enter 换行   PgUp/PgDn 翻页   Ctrl+O 工具详情\n运行中 Enter 补充指令，Tab 排队，Esc 取消\n审批时 ← 允许，→ 拒绝，Enter 确认，Esc 拒绝")
+		m.add("操作", "/ 打开命令列表   ↑↓ 选择   Enter 确认\nAlt+Enter 换行   PgUp/PgDn 翻页   Ctrl+O 工具详情\n运行中 Enter 补充指令，Tab 排队，Esc 取消\n审批时 y 允许一次，a 本会话允许，n/Esc 拒绝，←→ 选择后 Enter 确认")
 	case "/sessions":
 		xs, err := session.List(m.agent.Dir, m.agent.Root)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -210,19 +215,32 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if q := m.ask; q != nil {
-			switch k {
+			canAllow := m.width >= 24 && m.height >= 6
+			finishAsk := func(dec sdk.ApprovalDecision) {
+				if !canAllow {
+					dec = sdk.Deny
+				}
+				q.reply <- dec
+				m.ask = nil
+				m.offset = 0
+			}
+			switch strings.ToLower(k) {
+			case "y":
+				finishAsk(sdk.AllowOnce)
+			case "a":
+				finishAsk(sdk.AllowSession)
+			case "n", "esc":
+				finishAsk(sdk.Deny)
 			case "left":
-				q.allow = true
+				q.choice = moveApprovalChoice(q.choice, -1)
 			case "right":
-				q.allow = false
+				q.choice = moveApprovalChoice(q.choice, 1)
 			case "up":
 				m.scroll(-1)
 			case "down":
 				m.scroll(1)
-			case "enter", "esc":
-				q.reply <- k == "enter" && q.allow && m.width >= 24 && m.height >= 6
-				m.ask = nil
-				m.offset = 0
+			case "enter":
+				finishAsk(q.choice)
 			}
 			return m, nil
 		}
@@ -293,4 +311,24 @@ func (m *model) scroll(n int) {
 	} else {
 		m.offset = max(0, m.offset-n)
 	}
+}
+
+var approvalOrder = []sdk.ApprovalDecision{sdk.AllowOnce, sdk.AllowSession, sdk.Deny}
+
+func moveApprovalChoice(cur sdk.ApprovalDecision, delta int) sdk.ApprovalDecision {
+	idx := len(approvalOrder) - 1
+	for i, d := range approvalOrder {
+		if d == cur {
+			idx = i
+			break
+		}
+	}
+	next := idx + delta
+	if next < 0 {
+		next = 0
+	}
+	if next >= len(approvalOrder) {
+		next = len(approvalOrder) - 1
+	}
+	return approvalOrder[next]
 }

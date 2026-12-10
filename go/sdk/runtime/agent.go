@@ -25,11 +25,13 @@ type Agent struct {
 	Window, Reserve int
 	Model           model.Model
 	session.Session
-	Dir     string
-	Tools   tool.Registry
-	Approve policy.Approve
-	Limit   int
-	Root    string
+	Dir      string
+	Tools    tool.Registry
+	Approve  policy.Approve
+	Approver policy.Approver
+	Policy   *policy.Policy
+	Limit    int
+	Root     string
 }
 
 // New constructs an engine with caller-supplied model and tools.
