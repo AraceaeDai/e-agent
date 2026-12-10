@@ -1,4 +1,4 @@
-// Package native adapts the local eagent/sdk runtime to the platform
+// Package native adapts the local github.com/AraceaeDai/e-agent/go/sdk runtime to the platform
 // backend.Backend contract.
 package native
 
@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"eagent/platform/backend"
-	"eagent/sdk"
-	"eagent/sdk/event"
+	"github.com/AraceaeDai/e-agent/go/platform/backend"
+	"github.com/AraceaeDai/e-agent/go/sdk"
+	"github.com/AraceaeDai/e-agent/go/sdk/event"
 )
 
 const (
@@ -39,7 +39,7 @@ type Config struct {
 	EventBuffer     int
 }
 
-// Adapter implements backend.Backend on top of eagent/sdk.
+// Adapter implements backend.Backend on top of github.com/AraceaeDai/e-agent/go/sdk.
 type Adapter struct {
 	cfg Config
 }

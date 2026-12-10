@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"eagent/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
 )
 
 func TestRegistry(t *testing.T) {

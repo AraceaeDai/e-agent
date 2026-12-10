@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"eagent/internal/output"
-	"eagent/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/internal/output"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
 )
 
 func TestFailedEvidence(t *testing.T) {

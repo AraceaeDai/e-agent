@@ -13,9 +13,9 @@ import (
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"eagent/sdk"
-	"eagent/sdk/policy"
-	"eagent/sdk/session"
+	"github.com/AraceaeDai/e-agent/go/sdk"
+	"github.com/AraceaeDai/e-agent/go/sdk/policy"
+	"github.com/AraceaeDai/e-agent/go/sdk/session"
 )
 
 type item struct {

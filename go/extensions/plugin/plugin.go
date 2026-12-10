@@ -5,8 +5,8 @@ import (
 	"maps"
 	"strings"
 
-	"eagent/sdk/model"
-	"eagent/sdk/tool"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/tool"
 )
 
 const Builtins = "/help /exit /steer <text> /follow <text> /cancel /new /sessions /resume <id> /compact /skills /skill <name>"

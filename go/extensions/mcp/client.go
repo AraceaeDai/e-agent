@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"eagent/internal/wirefmt"
-	"eagent/sdk/tool"
+	"github.com/AraceaeDai/e-agent/go/internal/wirefmt"
+	"github.com/AraceaeDai/e-agent/go/sdk/tool"
 )
 
 const (

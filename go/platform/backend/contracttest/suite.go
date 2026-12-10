@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"eagent/platform/backend"
+	"github.com/AraceaeDai/e-agent/go/platform/backend"
 )
 
 // Scenario binds a configured backend instance with the RunSpec to execute.

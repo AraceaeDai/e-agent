@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"eagent/internal/wirefmt"
-	"eagent/sdk/model"
-	"eagent/sdk/tool"
-	"eagent/sdk/workspace"
-	"eagent/tools/shell"
+	"github.com/AraceaeDai/e-agent/go/internal/wirefmt"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/tool"
+	"github.com/AraceaeDai/e-agent/go/sdk/workspace"
+	"github.com/AraceaeDai/e-agent/go/tools/shell"
 )
 
 type stubWorkspace struct {

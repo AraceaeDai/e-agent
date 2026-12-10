@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"eagent/internal/fileio"
+	"github.com/AraceaeDai/e-agent/go/internal/fileio"
 )
 
 type Skill struct{ Name, Description, Path, Version, Body string }

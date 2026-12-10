@@ -1,6 +1,6 @@
 # e-agent
 
-[![Go 1.25.4+](https://img.shields.io/badge/Go-1.25.4%2B-00ADD8)](go/go.mod) [![MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Go 1.25.0+](https://img.shields.io/badge/Go-1.25.0%2B-00ADD8)](go/go.mod) [![MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 e-agent 是用 Go 编写的终端编程助手。它可以读取项目、修改文件、执行命令，并在你批准后调用需要授权的工具。你也可以通过 Go SDK 把对话循环接入自己的程序。
 
@@ -10,7 +10,7 @@ e-agent 是用 Go 编写的终端编程助手。它可以读取项目、修改�
 
 ## 不用密钥体验一次代码修复
 
-安装 Go 1.25.4 或更高版本，从仓库根目录执行以下命令。首次下载依赖需要联网。
+安装 Go 1.25.0 或更高版本，从仓库根目录执行以下命令。首次下载依赖需要联网。
 
 ```sh
 cd go

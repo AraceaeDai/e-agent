@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"eagent/internal/fileio"
+	"github.com/AraceaeDai/e-agent/go/internal/fileio"
 )
 
 func writeSkillFile(t *testing.T, root, name, content string) string {

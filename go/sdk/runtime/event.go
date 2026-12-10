@@ -3,7 +3,7 @@ package runtime
 import (
 	"time"
 
-	"eagent/sdk/event"
+	"github.com/AraceaeDai/e-agent/go/sdk/event"
 )
 
 func (a *Agent) emit(e event.Event) {

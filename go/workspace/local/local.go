@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"eagent/internal/fileio"
-	"eagent/internal/wirefmt"
-	"eagent/sdk/workspace"
+	"github.com/AraceaeDai/e-agent/go/internal/fileio"
+	"github.com/AraceaeDai/e-agent/go/internal/wirefmt"
+	"github.com/AraceaeDai/e-agent/go/sdk/workspace"
 )
 
 type Dir string

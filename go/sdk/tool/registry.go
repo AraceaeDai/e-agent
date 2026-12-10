@@ -10,8 +10,8 @@ import (
 	"sort"
 	"strings"
 
-	"eagent/sdk/model"
-	"eagent/sdk/policy"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/policy"
 )
 
 type Args = model.Args

@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"eagent/sdk"
-	"eagent/sdk/policy"
-	"eagent/sdk/tool"
+	"github.com/AraceaeDai/e-agent/go/sdk"
+	"github.com/AraceaeDai/e-agent/go/sdk/policy"
+	"github.com/AraceaeDai/e-agent/go/sdk/tool"
 )
 
 func TestStreamOnce(t *testing.T) {

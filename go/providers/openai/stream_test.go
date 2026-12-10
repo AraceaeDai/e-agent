@@ -2,10 +2,10 @@ package openai
 
 import (
 	"context"
-	"eagent/sdk/model"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
 	"net/http"
 	"net/http/httptest"
 	"strings"

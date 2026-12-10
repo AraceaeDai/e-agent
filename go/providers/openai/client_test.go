@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"eagent/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
 )
 
 func TestClientRetryAndRetryAfter(t *testing.T) {

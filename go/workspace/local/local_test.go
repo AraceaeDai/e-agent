@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"eagent/sdk/workspace"
+	"github.com/AraceaeDai/e-agent/go/sdk/workspace"
 )
 
 func mustWriteFile(t *testing.T, root, rel, content string) {

@@ -1,6 +1,6 @@
-module eagent
+module github.com/AraceaeDai/e-agent/go
 
-go 1.25.4
+go 1.25.0
 
 require (
 	charm.land/bubbles/v2 v2.0.0

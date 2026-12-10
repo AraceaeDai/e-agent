@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"eagent/sdk/event"
-	"eagent/sdk/model"
-	"eagent/sdk/policy"
-	"eagent/sdk/tool"
+	"github.com/AraceaeDai/e-agent/go/sdk/event"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/policy"
+	"github.com/AraceaeDai/e-agent/go/sdk/tool"
 )
 
 func TestStructuredApproverReceivesRequestAndAllowSessionSkipsSecondPrompt(t *testing.T) {

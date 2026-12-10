@@ -8,7 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"eagent/sdk"
+	"github.com/AraceaeDai/e-agent/go/sdk"
 	"github.com/charmbracelet/x/ansi"
 )
 

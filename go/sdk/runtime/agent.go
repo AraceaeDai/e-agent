@@ -1,12 +1,12 @@
 package runtime
 
 import (
-	"eagent/extensions/plugin"
-	"eagent/sdk/event"
-	"eagent/sdk/model"
-	"eagent/sdk/policy"
-	"eagent/sdk/session"
-	"eagent/sdk/tool"
+	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
+	"github.com/AraceaeDai/e-agent/go/sdk/event"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/policy"
+	"github.com/AraceaeDai/e-agent/go/sdk/session"
+	"github.com/AraceaeDai/e-agent/go/sdk/tool"
 )
 
 // Agent owns one mutable session. Run and its control methods are safe to

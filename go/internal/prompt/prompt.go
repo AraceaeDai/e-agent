@@ -5,10 +5,10 @@ import (
 	"os"
 	"slices"
 
-	"eagent/extensions/skill"
-	"eagent/internal/fileio"
-	"eagent/sdk/model"
-	"eagent/sdk/session"
+	"github.com/AraceaeDai/e-agent/go/extensions/skill"
+	"github.com/AraceaeDai/e-agent/go/internal/fileio"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/session"
 )
 
 func Build(a *session.Session, root string, warn func(string)) model.Message {

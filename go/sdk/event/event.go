@@ -3,7 +3,7 @@ package event
 import (
 	"time"
 
-	"eagent/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
 )
 
 // SchemaVersion is the current Event contract version.

@@ -3,8 +3,8 @@ package shell
 import (
 	"context"
 
-	"eagent/sdk/tool"
-	"eagent/sdk/workspace"
+	"github.com/AraceaeDai/e-agent/go/sdk/tool"
+	"github.com/AraceaeDai/e-agent/go/sdk/workspace"
 )
 
 func Register(r tool.Registry, ws workspace.Workspace) {

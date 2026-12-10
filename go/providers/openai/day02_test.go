@@ -2,7 +2,7 @@ package openai
 
 import (
 	"context"
-	"eagent/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
 	"io"
 	"net/http"
 	"strings"

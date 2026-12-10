@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"eagent/sdk/event"
-	"eagent/sdk/model"
-	"eagent/sdk/session"
-	"eagent/sdk/tool"
+	"github.com/AraceaeDai/e-agent/go/sdk/event"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/session"
+	"github.com/AraceaeDai/e-agent/go/sdk/tool"
 )
 
 func TestSingleTurnCompactionFallback(t *testing.T) {

@@ -12,8 +12,8 @@ import (
 	"sync"
 	"testing"
 
-	"eagent/sdk/event"
-	"eagent/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/event"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
 )
 
 func TestStreamAndQueueOrder(t *testing.T) {

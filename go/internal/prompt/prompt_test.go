@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"eagent/extensions/skill"
-	"eagent/internal/fileio"
-	"eagent/sdk/session"
+	"github.com/AraceaeDai/e-agent/go/extensions/skill"
+	"github.com/AraceaeDai/e-agent/go/internal/fileio"
+	"github.com/AraceaeDai/e-agent/go/sdk/session"
 )
 
 func TestBuildDeduplicatesAgentsMD(t *testing.T) {

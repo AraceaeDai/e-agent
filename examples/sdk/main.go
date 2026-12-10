@@ -7,7 +7,7 @@ import (
 	"log"
 	"os"
 
-	agent "eagent/sdk"
+	agent "github.com/AraceaeDai/e-agent/go/sdk"
 )
 
 func main() {

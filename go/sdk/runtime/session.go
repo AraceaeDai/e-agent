@@ -1,8 +1,8 @@
 package runtime
 
 import (
-	"eagent/sdk/model"
-	"eagent/sdk/session"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/session"
 )
 
 func (a *Agent) save() error { return a.Session.Save(a.Dir, a.Root) }

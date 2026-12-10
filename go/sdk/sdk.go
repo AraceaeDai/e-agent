@@ -4,19 +4,19 @@ package sdk
 import (
 	"os"
 
-	"eagent/extensions/plugin"
-	"eagent/extensions/skill"
-	"eagent/providers/openai"
-	"eagent/sdk/event"
-	"eagent/sdk/model"
-	"eagent/sdk/policy"
-	rt "eagent/sdk/runtime"
-	"eagent/sdk/session"
-	"eagent/sdk/tool"
-	"eagent/sdk/workspace"
-	"eagent/tools/file"
-	"eagent/tools/shell"
-	"eagent/workspace/local"
+	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
+	"github.com/AraceaeDai/e-agent/go/extensions/skill"
+	"github.com/AraceaeDai/e-agent/go/providers/openai"
+	"github.com/AraceaeDai/e-agent/go/sdk/event"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/policy"
+	rt "github.com/AraceaeDai/e-agent/go/sdk/runtime"
+	"github.com/AraceaeDai/e-agent/go/sdk/session"
+	"github.com/AraceaeDai/e-agent/go/sdk/tool"
+	"github.com/AraceaeDai/e-agent/go/sdk/workspace"
+	"github.com/AraceaeDai/e-agent/go/tools/file"
+	"github.com/AraceaeDai/e-agent/go/tools/shell"
+	"github.com/AraceaeDai/e-agent/go/workspace/local"
 )
 
 type Args = model.Args

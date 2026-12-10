@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"eagent/internal/fileio"
+	"github.com/AraceaeDai/e-agent/go/internal/fileio"
 )
 
 var defaultIgnoredDirs = map[string]struct{}{
