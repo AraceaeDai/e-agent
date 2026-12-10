@@ -1,15 +1,17 @@
 #!/bin/bash
 set -euo pipefail
+test "$(id -u)" -ne 0
 test "$PWD" = /workspace
+config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/eagent"
 if [[ $1 == setup ]]; then
   printf 'offline-test-key\n/new\n/exit\n' | EAGENT_PLAIN=1 timeout 10 script -qec "eagent setup" /dev/null >/dev/null
-  test "$(stat -c %a /root/.config/eagent/deepseek/key)" = 600
+  test "$(stat -c %a "$config_dir/deepseek/key")" = 600
   touch /workspace/marker
   exit 0
 fi
 test "$1" = check
 test -f /workspace/marker
-id=$(find /root/.config/eagent -name '*.json' -printf '%f' | sed 's/\.json$//')
+id=$(find "$config_dir" -name '*.json' -printf '%f' | sed 's/\.json$//')
 test -n "$id"
 printf '/resume %s\n/exit\n' "$id" | eagent | grep -F "resumed $id"
 # The network is disabled. Only the official endpoint should reach transport.
