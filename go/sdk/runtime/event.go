@@ -1,10 +1,18 @@
 package runtime
 
 import (
+	"time"
+
 	"eagent/sdk/event"
 )
 
 func (a *Agent) emit(e event.Event) {
+	if e.Version == 0 {
+		e.Version = event.SchemaVersion
+	}
+	if e.Timestamp.IsZero() {
+		e.Timestamp = time.Now().UTC()
+	}
 	e.RunID = a.runID
 	e.SessionID = a.ID
 	if a.runID != "" {
