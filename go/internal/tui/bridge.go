@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"eagent/internal/output"
 	"eagent/sdk"
 )
 
@@ -123,7 +124,19 @@ func (m *model) receive(e sdk.Event) {
 	case sdk.ToolRequested:
 		m.live = -1
 		m.add("工具", e.Tool)
-		m.items[len(m.items)-1].id = e.CallID
+		it := &m.items[len(m.items)-1]
+		it.id = e.CallID
+		it.args = output.FormatToolArgs(e.Tool, e.Arguments)
+	case sdk.ToolOutput:
+		if e.Text == "" {
+			return
+		}
+		for i := len(m.items) - 1; i >= 0; i-- {
+			if m.items[i].id == e.CallID && e.CallID != "" {
+				m.items[i].detail = clipLiveOutput(m.items[i].detail + e.Text)
+				return
+			}
+		}
 	case sdk.ToolResult:
 		for i := len(m.items) - 1; i >= 0; i-- {
 			if m.items[i].id == e.CallID && e.CallID != "" {
@@ -188,7 +201,7 @@ func (m *model) finish(f finished) {
 	}
 	m.live = -1
 }
-func (m *model) queue(s string, follow bool) {
+func (m *model) queue(s string, follow bool) bool {
 	var err error
 	if follow {
 		err = m.agent.FollowUp(s)
@@ -197,10 +210,24 @@ func (m *model) queue(s string, follow bool) {
 	}
 	if err != nil {
 		m.notice = err.Error()
-		return
+		return false
 	}
 	m.editor.Reset()
 	m.notice = "已排队"
+	return true
+}
+
+const maxLiveOutputBytes = 4096
+
+func clipLiveOutput(s string) string {
+	if len(s) <= maxLiveOutputBytes {
+		return s
+	}
+	start := len(s) - maxLiveOutputBytes
+	for start < len(s) && (s[start]&0xC0) == 0x80 {
+		start++
+	}
+	return "…" + s[start:]
 }
 func (m *model) restore() {
 	m.items = nil
@@ -216,7 +243,7 @@ func (m *model) restore() {
 				m.add("e-agent", v.Text)
 			}
 			for _, c := range v.Calls {
-				m.receive(sdk.Event{Kind: sdk.ToolRequested, Tool: c.Fn.Name, CallID: c.ID})
+				m.receive(sdk.Event{Kind: sdk.ToolRequested, Tool: c.Fn.Name, CallID: c.ID, Arguments: c.Fn.Arguments})
 			}
 		case "tool":
 			m.receive(sdk.Event{Kind: sdk.ToolResult, CallID: v.ID, Text: v.Text})

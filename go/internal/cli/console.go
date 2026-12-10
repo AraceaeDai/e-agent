@@ -78,15 +78,7 @@ func console(a *sdk.Agent, in io.Reader, out io.Writer, interactive bool) {
 				fmt.Fprintln(out, n)
 			}
 		case s == "/compact":
-			a.OnEvent = func(e sdk.Event) { output.Event(out, e) }
-			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-			err := a.Compact(ctx)
-			stop()
-			if err != nil {
-				fmt.Fprintln(out, err)
-			} else {
-				fmt.Fprintln(out, "summarized messages", a.Cut)
-			}
+			runCompact(a, out)
 		case strings.HasPrefix(s, "/"):
 			fmt.Fprintln(out, local(a, s))
 		default:
@@ -98,6 +90,19 @@ func console(a *sdk.Agent, in io.Reader, out io.Writer, interactive bool) {
 type outcome struct {
 	result sdk.Result
 	err    error
+}
+
+func runCompact(a *sdk.Agent, out io.Writer) {
+	prevEvent := a.OnEvent
+	defer func() { a.OnEvent = prevEvent }()
+	a.OnEvent = func(e sdk.Event) { output.Event(out, e) }
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if err := a.Compact(ctx); err != nil {
+		fmt.Fprintln(out, err)
+	} else {
+		fmt.Fprintln(out, "summarized messages", a.Cut)
+	}
 }
 
 // Only the console writes output and consumes input. The worker owns session

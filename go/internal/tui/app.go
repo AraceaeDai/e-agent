@@ -19,9 +19,9 @@ import (
 )
 
 type item struct {
-	cache                   *renderedItem
-	label, body, id, detail string
-	done                    bool
+	cache                         *renderedItem
+	label, body, args, id, detail string
+	done                          bool
 }
 type choice struct{ cmd, hint string }
 type model struct {
@@ -33,6 +33,9 @@ type model struct {
 	events                                 chan tea.Msg
 	editor                                 textarea.Model
 	items                                  []item
+	history                                []string
+	histIdx                                int
+	draft                                  string
 	commands, sessions                     []choice
 	width, height                          int
 	offset, selected, live                 int
@@ -55,7 +58,7 @@ func newModel(a *sdk.Agent, local func(string) string) *model {
 	ed.Prompt = ""
 	ed.Placeholder = "输入任务，或按 / 选择命令"
 	ed.CharLimit = 0
-	m := &model{agent: a, local: local, ctx: ctx, stop: stop, events: make(chan tea.Msg, 64), editor: ed, live: -1, root: a.Root, name: os.Getenv("OPENAI_MODEL")}
+	m := &model{agent: a, local: local, ctx: ctx, stop: stop, events: make(chan tea.Msg, 64), editor: ed, histIdx: -1, live: -1, root: a.Root, name: os.Getenv("OPENAI_MODEL")}
 	if a.Policy == nil {
 		a.Policy = policy.NewPolicy()
 		m.ownsPolicy = true
@@ -88,6 +91,9 @@ func (m *model) resize(w, h int) {
 func (m *model) Init() tea.Cmd          { return m.editor.Focus() }
 func (m *model) add(label, body string) { m.items = append(m.items, item{label: label, body: body}) }
 func (m *model) options() []choice {
+	if m.histIdx >= 0 && m.sessions == nil {
+		return nil
+	}
 	s := m.editor.Value()
 	list := m.sessions
 	if list == nil {
@@ -112,9 +118,12 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 	if s == "" {
 		return nil
 	}
+	raw := s
 	if m.busy {
 		if s == "/cancel" {
 			m.editor.Reset()
+			m.histIdx = -1
+			m.draft = ""
 			m.interrupt()
 			return nil
 		}
@@ -127,26 +136,40 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 			m.notice = "运行中可用 /steer、/follow、/cancel"
 			return nil
 		}
-		m.queue(s, follow)
+		if m.queue(s, follow) {
+			m.recordHistory(raw)
+		}
 		return nil
 	}
 	m.editor.Reset()
 	m.sessions = nil
 	m.notice = ""
 	m.offset = 0
+	if s != "/exit" {
+		m.recordHistory(s)
+	}
 	switch s {
 	case "/exit":
 		return tea.Quit
 	case "/help":
-		m.add("操作", "/ 打开命令列表   ↑↓ 选择   Enter 确认\nAlt+Enter 换行   PgUp/PgDn 翻页   Ctrl+O 工具详情\n运行中 Enter 补充指令，Tab 排队，Esc 取消\n审批时 y 允许一次，a 本会话允许，n/Esc 拒绝，←→ 选择后 Enter 确认")
+		m.add("操作", "/ 打开命令列表   ↑↓ 选择/历史   Enter 确认\nAlt+Enter 换行   PgUp/PgDn 翻页   Ctrl+O 工具详情\n运行中 Enter 补充指令，Tab 排队，Esc 取消\n审批时 y 允许一次，a 本会话允许，n/Esc 拒绝，←→ 选择后 Enter 确认")
 	case "/sessions":
-		xs, err := session.List(m.agent.Dir, m.agent.Root)
+		xs, err := session.ListSummaries(m.agent.Dir, m.agent.Root)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			m.notice = err.Error()
 			return nil
 		}
 		for _, x := range xs {
-			m.sessions = append(m.sessions, choice{"/resume " + x.ID, x.Stop})
+			hint := x.Stop
+			if !x.UpdatedAt.IsZero() {
+				ts := x.UpdatedAt.Local().Format("01-02 15:04")
+				if hint != "" {
+					hint = ts + " · " + hint
+				} else {
+					hint = ts
+				}
+			}
+			m.sessions = append(m.sessions, choice{"/resume " + x.ID, hint})
 		}
 		if len(m.sessions) == 0 {
 			m.notice = "暂无已保存的会话"
@@ -164,6 +187,45 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 		m.add("会话", result)
 	}
 	return nil
+}
+
+func (m *model) recordHistory(s string) {
+	if s != "" && (len(m.history) == 0 || m.history[len(m.history)-1] != s) {
+		m.history = append(m.history, s)
+	}
+	m.histIdx = -1
+	m.draft = ""
+}
+
+func (m *model) historyUp() {
+	if len(m.history) == 0 {
+		return
+	}
+	if m.histIdx == -1 {
+		m.draft = m.editor.Value()
+		m.histIdx = len(m.history) - 1
+	} else if m.histIdx > 0 {
+		m.histIdx--
+	}
+	m.editor.SetValue(m.history[m.histIdx])
+	m.editor.CursorEnd()
+	m.resize(m.width, m.height)
+}
+
+func (m *model) historyDown() {
+	if m.histIdx == -1 {
+		return
+	}
+	if m.histIdx < len(m.history)-1 {
+		m.histIdx++
+		m.editor.SetValue(m.history[m.histIdx])
+	} else {
+		m.histIdx = -1
+		m.editor.SetValue(m.draft)
+		m.draft = ""
+	}
+	m.editor.CursorEnd()
+	m.resize(m.width, m.height)
 }
 func (m *model) interrupt() {
 	if m.busy {
@@ -250,12 +312,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.sessions != nil || strings.HasPrefix(m.editor.Value(), "/") {
 				m.sessions = nil
 				m.editor.Reset()
+				m.histIdx = -1
+				m.draft = ""
 				m.selected = 0
 			} else if m.busy {
 				m.interrupt()
 			} else {
 				m.offset = 0
 				m.editor.Reset()
+				m.histIdx = -1
+				m.draft = ""
 			}
 			return m, nil
 		case "ctrl+o":
@@ -273,6 +339,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					d = -1
 				}
 				m.selected = (m.selected + d + len(opts)) % len(opts)
+				return m, nil
+			}
+			if k == "up" && m.editor.Line() == 0 {
+				m.historyUp()
+				return m, nil
+			}
+			if k == "down" && m.editor.Line() >= m.editor.LineCount()-1 {
+				m.historyDown()
 				return m, nil
 			}
 		case "alt+enter", "ctrl+j":
@@ -300,8 +374,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.ask != nil {
 		return m, nil
 	}
+	before := m.editor.Value()
 	var cmd tea.Cmd
 	m.editor, cmd = m.editor.Update(msg)
+	if m.editor.Value() != before {
+		m.histIdx = -1
+		m.draft = ""
+	}
 	m.resize(m.width, m.height)
 	return m, cmd
 }

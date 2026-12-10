@@ -72,10 +72,10 @@ func prose(body string, w int, markdown bool) []string {
 }
 
 type renderedItem struct {
-	width               int
-	expanded, done      bool
-	label, body, detail string
-	lines               []string
+	width                     int
+	expanded, done            bool
+	label, body, args, detail string
+	lines                     []string
 }
 
 // Reflow only changed messages while streaming or editing the next prompt.
@@ -84,8 +84,8 @@ func (m *model) transcript(w int) []string {
 	for i := range m.items {
 		it := &m.items[i]
 		c := it.cache
-		if c == nil || c.width != w || c.expanded != m.expanded || c.done != it.done || c.label != it.label || c.body != it.body || c.detail != it.detail {
-			it.cache = &renderedItem{w, m.expanded, it.done, it.label, it.body, it.detail, it.render(w, m.expanded)}
+		if c == nil || c.width != w || c.expanded != m.expanded || c.done != it.done || c.label != it.label || c.body != it.body || c.args != it.args || c.detail != it.detail {
+			it.cache = &renderedItem{w, m.expanded, it.done, it.label, it.body, it.args, it.detail, it.render(w, m.expanded)}
 		}
 		lines = append(lines, it.cache.lines...)
 	}
@@ -98,7 +98,7 @@ func (it item) render(w int, expanded bool) []string {
 			mark = muted.Render("◇")
 		}
 		detail := it.detail
-		if it.body == "run_command" {
+		if it.done && it.body == "run_command" {
 			var result struct {
 				Exit           *int
 				Stdout, Stderr string
@@ -111,13 +111,32 @@ func (it item) render(w int, expanded bool) []string {
 				detail = fmt.Sprintf("退出码 %d   %s", *result.Exit, strings.TrimSpace(result.Stdout+" "+result.Stderr))
 			}
 		}
-		if strings.HasPrefix(detail, "error:") {
+		if it.done && strings.HasPrefix(detail, "error:") {
 			mark = red.Render("×")
 		}
-		preview := ansi.Truncate(single(detail), max(1, w/2), "…")
-		lines := []string{mark + " " + cyan.Render(single(it.body)) + "  " + muted.Render(preview)}
+		head := mark + " " + cyan.Render(single(it.body))
+		if it.args != "" {
+			head += " " + single(it.args)
+		}
+		if it.done {
+			if preview := ansi.Truncate(single(detail), max(1, w/2), "…"); preview != "" {
+				head += "  " + muted.Render(preview)
+			}
+		}
+		lines := []string{head}
 		if expanded {
-			lines = append(lines, prose(it.detail, w, false)...)
+			if it.detail != "" {
+				lines = append(lines, prose(it.detail, w, false)...)
+			}
+		} else if !it.done && it.detail != "" {
+			liveLines := prose(strings.TrimRight(it.detail, "\n"), max(1, w-2), false)
+			const maxLiveLines = 4
+			if len(liveLines) > maxLiveLines {
+				liveLines = liveLines[len(liveLines)-maxLiveLines:]
+			}
+			for _, l := range liveLines {
+				lines = append(lines, muted.Render("  "+l))
+			}
 		}
 		return lines
 	}

@@ -16,6 +16,11 @@ func Register(r tool.Registry, ws workspace.Workspace) {
 		for _, v := range p["argv"].([]any) {
 			args = append(args, v.(string))
 		}
+		if sr, ok := ws.(workspace.StreamRunner); ok && tool.OutputFunc(ctx) != nil {
+			return sr.RunStream(ctx, args, func(_ string, chunk string) {
+				tool.EmitOutput(ctx, chunk)
+			})
+		}
 		return ws.Run(ctx, args)
 	}})
 }

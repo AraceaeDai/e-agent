@@ -11,9 +11,10 @@ import (
 // Turn displays provisional text as it arrives. Only the completed response
 // and recorded command status determine the final report.
 type Turn struct {
-	out  io.Writer
-	text strings.Builder
-	open bool
+	out       io.Writer
+	text      strings.Builder
+	open      bool
+	modelOpen bool
 }
 
 func NewTurn(out io.Writer) *Turn { return &Turn{out: out} }
@@ -22,18 +23,33 @@ func (t *Turn) newline() {
 	if t.open {
 		fmt.Fprintln(t.out)
 		t.open = false
+		t.modelOpen = false
 	}
 }
 
 func (t *Turn) Event(e event.Event) {
 	if e.Kind == event.ModelDelta {
 		if s := e.Delta.Text; s != "" {
-			if !t.open {
+			if t.open && !t.modelOpen {
+				t.newline()
+			}
+			if !t.modelOpen {
 				fmt.Fprint(t.out, "Model: ")
 				t.open = true
+				t.modelOpen = true
 			}
 			fmt.Fprint(t.out, s)
 			t.text.WriteString(s)
+		}
+		return
+	}
+	if e.Kind == event.ToolOutput {
+		if e.Text != "" {
+			if t.modelOpen {
+				t.newline()
+			}
+			fmt.Fprint(t.out, e.Text)
+			t.open = !strings.HasSuffix(e.Text, "\n")
 		}
 		return
 	}

@@ -5,4 +5,4 @@ import (
 	"os"
 )
 
-func main() { cli.Run(os.Stdin, os.Stdout) }
+func main() { os.Exit(cli.RunArgs(os.Args[1:], os.Stdin, os.Stdout)) }

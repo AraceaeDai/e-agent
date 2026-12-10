@@ -57,11 +57,12 @@ func TestRedactMultipleSecretsAcrossFieldsWithoutMutation(t *testing.T) {
 	shortSecret := "secret-token"
 
 	orig := Event{
-		Kind:   ToolResult,
-		Text:   "token=" + secretA + " and gh=" + secretB,
-		Error:  "auth failed for " + secretA,
-		Tool:   "tool-" + shortSecret,
-		CallID: "call-" + secretB,
+		Kind:      ToolResult,
+		Text:      "token=" + secretA + " and gh=" + secretB,
+		Error:     "auth failed for " + secretA,
+		Tool:      "tool-" + shortSecret,
+		Arguments: `{"token":"` + secretA + `","gh":"` + secretB + `"}`,
+		CallID:    "call-" + secretB,
 		Delta: model.Delta{
 			Text:      "stream " + secretB,
 			Tool:      "delta-" + shortSecret,
@@ -80,6 +81,7 @@ func TestRedactMultipleSecretsAcrossFieldsWithoutMutation(t *testing.T) {
 		"Text":            got.Text,
 		"Error":           got.Error,
 		"Tool":            got.Tool,
+		"Arguments":       got.Arguments,
 		"CallID":          got.CallID,
 		"Delta.Text":      got.Delta.Text,
 		"Delta.Tool":      got.Delta.Tool,
@@ -105,7 +107,7 @@ func TestRedactMultipleSecretsAcrossFieldsWithoutMutation(t *testing.T) {
 	}
 
 	// Original struct must remain untouched.
-	if !strings.Contains(orig.Text, secretA) || !strings.Contains(orig.Error, secretA) || !strings.Contains(orig.Delta.Arguments, secretB) {
+	if !strings.Contains(orig.Text, secretA) || !strings.Contains(orig.Error, secretA) || !strings.Contains(orig.Arguments, secretA) || !strings.Contains(orig.Delta.Arguments, secretB) {
 		t.Fatalf("original Event was mutated: %+v", orig)
 	}
 	if orig.Version != 0 {

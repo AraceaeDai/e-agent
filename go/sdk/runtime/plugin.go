@@ -6,6 +6,7 @@ import (
 	"eagent/extensions/plugin"
 	"eagent/sdk/event"
 	"eagent/sdk/model"
+	"eagent/sdk/tool"
 )
 
 func (a *Agent) Enable(p plugin.Plugin) error { return a.plugins.Enable(&a.Tools, p) }
@@ -31,7 +32,10 @@ func (a *Agent) execute(ctx context.Context, c model.Call) model.Message {
 			}
 		}
 	}
-	m := a.Tools.ExecWithPolicy(ctx, c, a.Policy, a.Approver, a.Approve)
+	execCtx := tool.WithOutputFunc(ctx, func(chunk string) {
+		a.emit(event.Event{Kind: event.ToolOutput, CallID: c.ID, Tool: c.Fn.Name, Text: chunk})
+	})
+	m := a.Tools.ExecWithPolicy(execCtx, c, a.Policy, a.Approver, a.Approve)
 	for _, p := range a.plugins {
 		if p.After != nil {
 			if e := p.After(m); e != nil {

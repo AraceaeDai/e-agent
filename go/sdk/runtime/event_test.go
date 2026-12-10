@@ -2,11 +2,13 @@ package runtime
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"eagent/sdk/event"
 	"eagent/sdk/model"
+	"eagent/sdk/tool"
 )
 
 func TestEmitPopulatesVersionAndTimestamp(t *testing.T) {
@@ -54,5 +56,58 @@ func TestEmitPopulatesVersionAndTimestamp(t *testing.T) {
 	}
 	if !custom.Timestamp.Equal(explicitTime) {
 		t.Errorf("custom Timestamp = %v, want %v", custom.Timestamp, explicitTime)
+	}
+}
+
+func TestToolRequestedArgumentsAndToolOutput(t *testing.T) {
+	reg := tool.Registry{}
+	if err := reg.Add("stream_probe", tool.Tool{
+		Schema: tool.Schema("msg:string"),
+		Run: func(ctx context.Context, args tool.Args) (string, error) {
+			tool.EmitOutput(ctx, "chunk-1\n")
+			tool.EmitOutput(ctx, "chunk-2\n")
+			return "final-result", nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	step := 0
+	a := New(t.TempDir(), func(context.Context, model.Request) (model.Message, error) {
+		step++
+		if step == 1 {
+			return model.Message{
+				Role: "assistant",
+				Calls: []model.Call{{
+					ID: "call-1",
+					Fn: model.Function{Name: "stream_probe", Arguments: `{"msg":"hi"}`},
+				}},
+			}, nil
+		}
+		return model.Message{Role: "assistant", Text: "all done"}, nil
+	}, reg)
+
+	var reqEvent event.Event
+	var chunks []string
+	a.OnEvent = func(e event.Event) {
+		switch e.Kind {
+		case event.ToolRequested:
+			reqEvent = e
+		case event.ToolOutput:
+			if e.CallID != "call-1" || e.Tool != "stream_probe" {
+				t.Errorf("unexpected ToolOutput metadata: %+v", e)
+			}
+			chunks = append(chunks, e.Text)
+		}
+	}
+
+	res, err := a.Run(context.Background(), "go")
+	if err != nil || res.Status != event.Completed {
+		t.Fatalf("Run failed: res=%+v err=%v", res, err)
+	}
+	if reqEvent.Arguments != `{"msg":"hi"}` {
+		t.Fatalf("ToolRequested.Arguments = %q, want %q", reqEvent.Arguments, `{"msg":"hi"}`)
+	}
+	if got := strings.Join(chunks, ""); got != "chunk-1\nchunk-2\n" {
+		t.Fatalf("ToolOutput chunks = %q, want %q", got, "chunk-1\nchunk-2\n")
 	}
 }

@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"eagent/internal/fileio"
@@ -22,6 +24,7 @@ type Dir string
 
 var (
 	_ workspace.Workspace        = Dir("")
+	_ workspace.StreamRunner     = Dir("")
 	_ workspace.Writer           = Dir("")
 	_ workspace.Lister           = Dir("")
 	_ workspace.AdvancedSearcher = Dir("")
@@ -311,6 +314,10 @@ func (root Dir) Write(path, content string, write bool) (string, error) {
 }
 
 func (root Dir) Run(ctx context.Context, args []string) (string, error) {
+	return root.RunStream(ctx, args, nil)
+}
+
+func (root Dir) RunStream(ctx context.Context, args []string, onOutput func(stream, text string)) (string, error) {
 	d := string(root)
 	if len(args) == 0 {
 		return "", errors.New("empty command")
@@ -320,10 +327,52 @@ func (root Dir) Run(ctx context.Context, args []string) (string, error) {
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 	cmd.Dir = d
 	cmd.WaitDelay = time.Second
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return "", err
+	}
+	stderrPipe, err := cmd.StderrPipe()
+	if err != nil {
+		return "", err
+	}
+	if err := cmd.Start(); err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", err
+	}
 	var out, errout bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &errout
-	e := cmd.Run()
+	var cbMu sync.Mutex
+	readPipe := func(stream string, r io.Reader, buf *bytes.Buffer) {
+		tmp := make([]byte, 4096)
+		for {
+			n, rerr := r.Read(tmp)
+			if n > 0 {
+				buf.Write(tmp[:n])
+				if onOutput != nil {
+					chunk := string(tmp[:n])
+					cbMu.Lock()
+					onOutput(stream, chunk)
+					cbMu.Unlock()
+				}
+			}
+			if rerr != nil {
+				return
+			}
+		}
+	}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		readPipe("stdout", stdoutPipe, &out)
+	}()
+	go func() {
+		defer wg.Done()
+		readPipe("stderr", stderrPipe, &errout)
+	}()
+	wg.Wait()
+	e := cmd.Wait()
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}

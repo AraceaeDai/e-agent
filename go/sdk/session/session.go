@@ -6,7 +6,9 @@ import (
 	"errors"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
+	"time"
 
 	"eagent/extensions/skill"
 	"eagent/internal/fileio"
@@ -25,7 +27,19 @@ type Session struct {
 	Used                       []skill.Skill
 	Sources                    []string
 	ID, Project, Started, Stop string
+	CreatedAt                  time.Time `json:",omitempty"`
+	UpdatedAt                  time.Time `json:",omitempty"`
 	History                    []model.Message
+}
+
+// Summary holds lightweight session metadata without unmarshaling full messages.
+type Summary struct {
+	ID        string
+	Project   string
+	Stop      string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+	Messages  int
 }
 
 func (a *Session) Save(dir, root string) error {
@@ -35,6 +49,11 @@ func (a *Session) Save(dir, root string) error {
 	if a.ID == "" {
 		a.ID = rand.Text()
 	}
+	now := time.Now().UTC()
+	if a.CreatedAt.IsZero() {
+		a.CreatedAt = now
+	}
+	a.UpdatedAt = now
 	a.Project = root
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		return e
@@ -101,15 +120,115 @@ func List(dir, root string) ([]Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []Session
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+
+	type item struct {
+		s        Session
+		sortTime time.Time
+	}
+	var items []item
 	for _, x := range xs {
-		if strings.HasSuffix(x.Name(), ".json") {
-			v, _ := archive(dir, x.Name())
-			var s Session
-			if json.Unmarshal([]byte(v), &s) == nil && s.Project == root {
-				out = append(out, s)
-			}
+		if x.IsDir() || !strings.HasSuffix(x.Name(), ".json") {
+			continue
+		}
+		b, err := r.ReadFile(x.Name())
+		if err != nil {
+			continue
+		}
+		var s Session
+		if json.Unmarshal(b, &s) == nil && s.Project == root {
+			items = append(items, item{s: s, sortTime: sortTimeFor(s.UpdatedAt, x)})
 		}
 	}
+	slices.SortFunc(items, func(a, b item) int {
+		return compareNewestFirst(a.sortTime, a.s.ID, b.sortTime, b.s.ID)
+	})
+	out := make([]Session, len(items))
+	for i, it := range items {
+		out[i] = it.s
+	}
 	return out, nil
+}
+
+// ListSummaries reads only session metadata (without decoding message trees)
+// for the given workspace root, sorted newest-first.
+func ListSummaries(dir, root string) ([]Summary, error) {
+	xs, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+
+	type summaryDisk struct {
+		ID        string            `json:"ID"`
+		Project   string            `json:"Project"`
+		Stop      string            `json:"Stop"`
+		CreatedAt time.Time         `json:"CreatedAt"`
+		UpdatedAt time.Time         `json:"UpdatedAt"`
+		History   []json.RawMessage `json:"History"`
+	}
+	type item struct {
+		summary  Summary
+		sortTime time.Time
+	}
+	var items []item
+	for _, x := range xs {
+		if x.IsDir() || !strings.HasSuffix(x.Name(), ".json") {
+			continue
+		}
+		b, err := r.ReadFile(x.Name())
+		if err != nil {
+			continue
+		}
+		var d summaryDisk
+		if json.Unmarshal(b, &d) == nil && d.Project == root {
+			items = append(items, item{
+				summary: Summary{
+					ID:        d.ID,
+					Project:   d.Project,
+					Stop:      d.Stop,
+					CreatedAt: d.CreatedAt,
+					UpdatedAt: d.UpdatedAt,
+					Messages:  len(d.History),
+				},
+				sortTime: sortTimeFor(d.UpdatedAt, x),
+			})
+		}
+	}
+	slices.SortFunc(items, func(a, b item) int {
+		return compareNewestFirst(a.sortTime, a.summary.ID, b.sortTime, b.summary.ID)
+	})
+	out := make([]Summary, len(items))
+	for i, it := range items {
+		out[i] = it.summary
+	}
+	return out, nil
+}
+
+func sortTimeFor(updatedAt time.Time, entry os.DirEntry) time.Time {
+	if !updatedAt.IsZero() {
+		return updatedAt
+	}
+	if info, err := entry.Info(); err == nil {
+		return info.ModTime().UTC()
+	}
+	return time.Time{}
+}
+
+func compareNewestFirst(tA time.Time, idA string, tB time.Time, idB string) int {
+	if !tA.Equal(tB) {
+		if tA.After(tB) {
+			return -1
+		}
+		return 1
+	}
+	return strings.Compare(idB, idA)
 }
