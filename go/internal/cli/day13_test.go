@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"eagent/extensions/plugin"
-	"eagent/sdk"
+	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
+	"github.com/AraceaeDai/e-agent/go/sdk"
 )
 
 func TestPlugin(t *testing.T) {

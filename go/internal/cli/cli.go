@@ -12,14 +12,14 @@ import (
 	"strconv"
 	"strings"
 
-	"eagent/extensions/mcp"
-	"eagent/extensions/plugin"
-	"eagent/internal/fileio"
-	"eagent/internal/output"
-	"eagent/internal/tui"
-	"eagent/providers/openai"
-	"eagent/sdk"
-	"eagent/sdk/policy"
+	"github.com/AraceaeDai/e-agent/go/extensions/mcp"
+	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
+	"github.com/AraceaeDai/e-agent/go/internal/fileio"
+	"github.com/AraceaeDai/e-agent/go/internal/output"
+	"github.com/AraceaeDai/e-agent/go/internal/tui"
+	"github.com/AraceaeDai/e-agent/go/providers/openai"
+	"github.com/AraceaeDai/e-agent/go/sdk"
+	"github.com/AraceaeDai/e-agent/go/sdk/policy"
 	"github.com/charmbracelet/x/term"
 )
 

@@ -9,7 +9,7 @@ import (
 	"io"
 	"strings"
 
-	"eagent/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
 )
 
 var errStream = errors.New("incomplete or invalid model stream")

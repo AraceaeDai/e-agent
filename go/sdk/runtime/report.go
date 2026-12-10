@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"eagent/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
 )
 
 func (a *Agent) record(c model.Call, m model.Message) {

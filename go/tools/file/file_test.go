@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"eagent/internal/wirefmt"
-	"eagent/sdk/model"
-	"eagent/sdk/tool"
-	"eagent/sdk/workspace"
-	"eagent/tools/file"
-	"eagent/workspace/local"
+	"github.com/AraceaeDai/e-agent/go/internal/wirefmt"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/tool"
+	"github.com/AraceaeDai/e-agent/go/sdk/workspace"
+	"github.com/AraceaeDai/e-agent/go/tools/file"
+	"github.com/AraceaeDai/e-agent/go/workspace/local"
 )
 
 func makeCall(id, name string, args tool.Args) model.Call {

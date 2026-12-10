@@ -5,7 +5,7 @@ import (
 	"io"
 	"strings"
 
-	"eagent/sdk/event"
+	"github.com/AraceaeDai/e-agent/go/sdk/event"
 )
 
 // Turn displays provisional text as it arrives. Only the completed response

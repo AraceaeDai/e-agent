@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"eagent/sdk"
-	"eagent/sdk/event"
-	"eagent/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk"
+	"github.com/AraceaeDai/e-agent/go/sdk/event"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
 )
 
 func TestPublicPackages(t *testing.T) {

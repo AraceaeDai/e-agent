@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"eagent/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
 )
 
 func TestOverflow(t *testing.T) {

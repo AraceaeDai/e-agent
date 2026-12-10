@@ -1,7 +1,7 @@
 package main
 
 import (
-	"eagent/internal/cli"
+	"github.com/AraceaeDai/e-agent/go/internal/cli"
 	"os"
 )
 

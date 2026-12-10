@@ -1,10 +1,10 @@
 package runtime
 
 import (
-	"eagent/extensions/skill"
-	"eagent/internal/prompt"
-	"eagent/sdk/event"
-	"eagent/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/extensions/skill"
+	"github.com/AraceaeDai/e-agent/go/internal/prompt"
+	"github.com/AraceaeDai/e-agent/go/sdk/event"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
 )
 
 func (a *Agent) warn(text string) { a.emit(event.Event{Kind: event.Warning, Text: text}) }

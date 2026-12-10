@@ -9,10 +9,10 @@ import (
 	"os/signal"
 	"strings"
 
-	"eagent/extensions/plugin"
-	"eagent/internal/output"
-	"eagent/sdk"
-	"eagent/sdk/policy"
+	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
+	"github.com/AraceaeDai/e-agent/go/internal/output"
+	"github.com/AraceaeDai/e-agent/go/sdk"
+	"github.com/AraceaeDai/e-agent/go/sdk/policy"
 )
 
 type line struct {

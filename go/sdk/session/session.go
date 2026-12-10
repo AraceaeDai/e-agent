@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"eagent/extensions/skill"
-	"eagent/internal/fileio"
-	"eagent/internal/wirefmt"
-	"eagent/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/extensions/skill"
+	"github.com/AraceaeDai/e-agent/go/internal/fileio"
+	"github.com/AraceaeDai/e-agent/go/internal/wirefmt"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
 )
 
 type Session struct {

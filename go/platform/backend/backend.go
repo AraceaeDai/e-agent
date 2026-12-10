@@ -3,7 +3,7 @@
 // Platform workers depend only on this contract; engine adapters (native SDK,
 // external processes, or remote services) translate native requests, events,
 // and outcomes into these types. This package intentionally imports only the
-// Go standard library and never imports eagent/sdk.
+// Go standard library and never imports github.com/AraceaeDai/e-agent/go/sdk.
 package backend
 
 import (

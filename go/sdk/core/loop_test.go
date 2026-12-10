@@ -7,8 +7,8 @@ import (
 	"reflect"
 	"testing"
 
-	"eagent/sdk/core"
-	"eagent/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/core"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
 )
 
 func batch(ids ...string) model.Message {

@@ -2,8 +2,8 @@ package sdk_test
 
 import (
 	"context"
-	"eagent/sdk"
 	"errors"
+	"github.com/AraceaeDai/e-agent/go/sdk"
 	"os"
 	"path/filepath"
 	"testing"

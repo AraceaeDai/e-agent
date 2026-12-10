@@ -7,8 +7,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"eagent/sdk/model"
-	"eagent/sdk/session"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/session"
 )
 
 func TestViewNonMutationAndFolding(t *testing.T) {

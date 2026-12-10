@@ -1,8 +1,8 @@
 // Package execproc implements a minimal one-shot external process adapter for
 // the platform backend.Backend contract.
 //
-// It intentionally does not import eagent/sdk; it depends only on
-// eagent/platform/backend and the Go standard library.
+// It intentionally does not import github.com/AraceaeDai/e-agent/go/sdk; it depends only on
+// github.com/AraceaeDai/e-agent/go/platform/backend and the Go standard library.
 package execproc
 
 import (
@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"eagent/platform/backend"
+	"github.com/AraceaeDai/e-agent/go/platform/backend"
 )
 
 const (

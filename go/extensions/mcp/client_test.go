@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"eagent/sdk/tool"
+	"github.com/AraceaeDai/e-agent/go/sdk/tool"
 )
 
 func TestSupportedProtocolVersion(t *testing.T) {

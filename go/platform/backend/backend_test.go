@@ -136,7 +136,7 @@ func TestRedactionHelpers(t *testing.T) {
 }
 
 // TestStdlibOnlyImports enforces the architectural boundary that
-// go/platform/backend must never import eagent/sdk or any non-stdlib package.
+// go/platform/backend must never import github.com/AraceaeDai/e-agent/go/sdk or any non-stdlib package.
 func TestStdlibOnlyImports(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
@@ -153,7 +153,7 @@ func TestStdlibOnlyImports(t *testing.T) {
 		}
 		for _, imp := range file.Imports {
 			path := strings.Trim(imp.Path.Value, `"`)
-			if strings.HasPrefix(path, "eagent/") || strings.Contains(path, ".") {
+			if strings.HasPrefix(path, "github.com/AraceaeDai/e-agent/go/") || strings.Contains(path, ".") {
 				t.Errorf("%s imports forbidden non-stdlib package %q", entry.Name(), path)
 			}
 		}

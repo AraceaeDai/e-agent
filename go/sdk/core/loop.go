@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 
-	"eagent/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
 )
 
 var ErrStepLimit = errors.New("stopped: model step limit")

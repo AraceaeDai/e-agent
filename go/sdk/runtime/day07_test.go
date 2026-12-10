@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"eagent/sdk/model"
-	"eagent/sdk/session"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/session"
 )
 
 func TestResume(t *testing.T) {

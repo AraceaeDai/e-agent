@@ -8,10 +8,10 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"eagent/extensions/plugin"
-	"eagent/sdk"
-	"eagent/sdk/session"
-	"eagent/sdk/tool"
+	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
+	"github.com/AraceaeDai/e-agent/go/sdk"
+	"github.com/AraceaeDai/e-agent/go/sdk/session"
+	"github.com/AraceaeDai/e-agent/go/sdk/tool"
 	"github.com/charmbracelet/x/ansi"
 )
 

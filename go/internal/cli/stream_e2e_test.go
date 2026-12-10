@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"eagent/providers/openai"
-	"eagent/sdk"
-	"eagent/sdk/tool"
+	"github.com/AraceaeDai/e-agent/go/providers/openai"
+	"github.com/AraceaeDai/e-agent/go/sdk"
+	"github.com/AraceaeDai/e-agent/go/sdk/tool"
 )
 
 func TestStreamToolTurn(t *testing.T) {

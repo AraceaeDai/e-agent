@@ -7,9 +7,9 @@ import (
 	"maps"
 	"strings"
 
-	"eagent/internal/wirefmt"
-	"eagent/sdk/model"
-	"eagent/sdk/session"
+	"github.com/AraceaeDai/e-agent/go/internal/wirefmt"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/session"
 )
 
 const foldPreviewBytes = 200

@@ -3,9 +3,9 @@ package runtime
 import (
 	"context"
 
-	"eagent/sdk/core"
-	"eagent/sdk/event"
-	"eagent/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/core"
+	"github.com/AraceaeDai/e-agent/go/sdk/event"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
 )
 
 func (a *Agent) loop(ctx context.Context, input string) (string, error) {

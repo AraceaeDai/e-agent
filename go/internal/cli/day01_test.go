@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"eagent/sdk"
+	"github.com/AraceaeDai/e-agent/go/sdk"
 )
 
 func TestCLI(t *testing.T) {

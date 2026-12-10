@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"eagent/sdk"
-	"eagent/sdk/session"
+	"github.com/AraceaeDai/e-agent/go/sdk"
+	"github.com/AraceaeDai/e-agent/go/sdk/session"
 )
 
 func resume(a *sdk.Agent, id string) string {

@@ -3,10 +3,10 @@ package runtime
 import (
 	"context"
 
-	"eagent/extensions/plugin"
-	"eagent/sdk/event"
-	"eagent/sdk/model"
-	"eagent/sdk/tool"
+	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
+	"github.com/AraceaeDai/e-agent/go/sdk/event"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/tool"
 )
 
 func (a *Agent) Enable(p plugin.Plugin) error { return a.plugins.Enable(&a.Tools, p) }

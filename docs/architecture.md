@@ -2,7 +2,7 @@
 
 e-agent 在一个进程内运行。终端负责接收输入，`Agent.Run` 驱动模型和工具交替工作，`Session` 保存跨轮次的历史。读源码时，建议先看 [Run](../go/sdk/runtime/run.go) 和 [通用循环](../go/sdk/core/loop.go)和[编码适配器](../go/sdk/runtime/core_adapter.go)，再分别跟进模型请求和工具执行。
 
-[主模块](../go/go.mod)采用单模块、多包结构。外部应用导入 [eagent/sdk](../go/sdk/sdk.go)。命令入口通过 internal/cli 调用同一个 SDK。交互终端使用 [internal/tui](../go/internal/tui/app.go)，重定向使用逐行模式。全屏界面通过[事件桥接](../go/internal/tui/bridge.go)接收增量和审批请求，运行期间只有工作协程访问会话。下图展示运行时调用关系。
+[主模块](../go/go.mod)采用单模块、多包结构（模块路径 `github.com/AraceaeDai/e-agent/go`，要求 Go 1.25.0 或更高版本）。外部应用导入 [github.com/AraceaeDai/e-agent/go/sdk](../go/sdk/sdk.go)。命令入口通过 internal/cli 调用同一个 SDK。交互终端使用 [internal/tui](../go/internal/tui/app.go)，重定向使用逐行模式。全屏界面通过[事件桥接](../go/internal/tui/bridge.go)接收增量和审批请求，运行期间只有工作协程访问会话。下图展示运行时调用关系。
 
 ```mermaid
 flowchart TD
@@ -76,7 +76,7 @@ flowchart TD
 
 ## 作为 SDK 调用
 
-[独立示例](../examples/sdk/main.go)通过本地模块依赖导入 `eagent/sdk`，示例使用别名 `agent`，使用固定模型，无需 API 密钥。在仓库根目录执行 `cd examples/sdk` 和 `go run .`。
+外部项目可通过 `go get github.com/AraceaeDai/e-agent/go/sdk` 引入 SDK（需要 Go 1.25.0 或更高版本）。[独立示例](../examples/sdk/main.go)通过本地 `replace` 依赖导入 `github.com/AraceaeDai/e-agent/go/sdk`，示例使用别名 `agent`，使用固定模型，无需 API 密钥。在仓库根目录执行 `cd examples/sdk` 和 `go run .`。
 
 ```go
 a := agent.NewAt(projectDir)
@@ -95,7 +95,7 @@ result, err := a.Run(ctx, "检查项目的测试入口")
 
 ## 非编码任务与运行控制
 
-只需要模型和业务工具时，直接导入 `eagent/sdk/core`。给 `core.Loop` 提供轮数上限、模型函数和工具执行函数，调用 `Run(ctx, history, input)` 取得新历史。循环只依赖模型协议和标准库。业务方负责工具授权、上下文构造和持久化。需要项目说明、文件工具、审批和会话恢复时使用 `sdk.NewAt`。
+只需要模型和业务工具时，直接导入 `github.com/AraceaeDai/e-agent/go/sdk/core`。给 `core.Loop` 提供轮数上限、模型函数和工具执行函数，调用 `Run(ctx, history, input)` 取得新历史。循环只依赖模型协议和标准库。业务方负责工具授权、上下文构造和持久化。需要项目说明、文件工具、审批和会话恢复时使用 `sdk.NewAt`。
 
 - 设置 `a.Stream = openai.Stream` 后优先使用流式模型。按索引拼接工具参数。只有成功返回的完整消息可以执行。`ModelDelta` 仅用于显示。
 - `UsageReported` 是单次请求的服务端用量。`Result.Usage` 和结束事件累计本次运行已报告的用量，包括自动摘要。服务未报告时无法推断真实消耗。
@@ -104,6 +104,6 @@ result, err := a.Run(ctx, "检查项目的测试入口")
 
 ## 平台接入边界
 
-SDK 和终端已分包。独立示例通过本地 replace 引用主模块，SDK 尚未单独发布。平台适配器、事件持久化、异步审批和外部引擎管理仍在规划中。Docker 当前用于运行测试，尚未实现容器工作区。
+SDK 和终端已分包，主模块使用公开路径 `github.com/AraceaeDai/e-agent/go`。独立示例通过本地 replace 指向仓库内的 `go/` 目录以验证未发布改动。平台适配器、事件持久化、异步审批和外部引擎管理仍在规划中。Docker 当前用于运行测试，尚未实现容器工作区。
 
 参阅[分日规格](tutorial/go-14-days/README.md)和[通用 Agent 平台与 Go SDK 设计](superpowers/specs/2026-12-07-agent-platform-design.md)。

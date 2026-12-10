@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"eagent/internal/history"
-	"eagent/sdk/model"
-	"eagent/sdk/tool"
+	"github.com/AraceaeDai/e-agent/go/internal/history"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/tool"
 )
 
 func testAgent(t *testing.T) *Agent { return New(t.TempDir(), nil, tool.Registry{"demo": {}}) }

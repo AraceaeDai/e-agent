@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"eagent/platform/adapters/execproc"
-	"eagent/platform/backend"
-	"eagent/platform/backend/contracttest"
+	"github.com/AraceaeDai/e-agent/go/platform/adapters/execproc"
+	"github.com/AraceaeDai/e-agent/go/platform/backend"
+	"github.com/AraceaeDai/e-agent/go/platform/backend/contracttest"
 )
 
 const helperEnv = "EAGENT_EXECPROC_HELPER_MODE"
@@ -260,7 +260,7 @@ func TestExecProcTimeoutReturnsUnknown(t *testing.T) {
 }
 
 // TestExecProcDoesNotImportSDK enforces the architectural boundary that the
-// minimal external process adapter must never depend on eagent/sdk.
+// minimal external process adapter must never depend on github.com/AraceaeDai/e-agent/go/sdk.
 func TestExecProcDoesNotImportSDK(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
@@ -277,7 +277,7 @@ func TestExecProcDoesNotImportSDK(t *testing.T) {
 		}
 		for _, imp := range file.Imports {
 			path := strings.Trim(imp.Path.Value, `"`)
-			if strings.HasPrefix(path, "eagent/sdk") || strings.HasPrefix(path, "eagent/internal") || strings.HasPrefix(path, "eagent/providers") || strings.HasPrefix(path, "eagent/tools") || strings.HasPrefix(path, "eagent/extensions") {
+			if strings.HasPrefix(path, "github.com/AraceaeDai/e-agent/go/sdk") || strings.HasPrefix(path, "github.com/AraceaeDai/e-agent/go/internal") || strings.HasPrefix(path, "github.com/AraceaeDai/e-agent/go/providers") || strings.HasPrefix(path, "github.com/AraceaeDai/e-agent/go/tools") || strings.HasPrefix(path, "github.com/AraceaeDai/e-agent/go/extensions") {
 				t.Errorf("%s imports forbidden package %q", entry.Name(), path)
 			}
 		}

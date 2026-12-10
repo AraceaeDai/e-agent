@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"eagent/platform/adapters/native"
-	"eagent/platform/backend"
-	"eagent/platform/backend/contracttest"
-	"eagent/sdk"
-	"eagent/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/platform/adapters/native"
+	"github.com/AraceaeDai/e-agent/go/platform/backend"
+	"github.com/AraceaeDai/e-agent/go/platform/backend/contracttest"
+	"github.com/AraceaeDai/e-agent/go/sdk"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
 )
 
 func newFixedAgent(ws string, m sdk.Model) *sdk.Agent {

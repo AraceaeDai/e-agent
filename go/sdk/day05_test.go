@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"eagent/internal/fileio"
-	"eagent/internal/wirefmt"
+	"github.com/AraceaeDai/e-agent/go/internal/fileio"
+	"github.com/AraceaeDai/e-agent/go/internal/wirefmt"
 )
 
 func TestEdit(t *testing.T) {

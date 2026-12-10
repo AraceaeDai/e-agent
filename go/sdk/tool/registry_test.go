@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"eagent/sdk/policy"
+	"github.com/AraceaeDai/e-agent/go/sdk/policy"
 )
 
 func unmarshalArgs(t *testing.T, raw string) any {

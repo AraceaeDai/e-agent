@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"eagent/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
 )
 
 func TestProviderOptions(t *testing.T) {

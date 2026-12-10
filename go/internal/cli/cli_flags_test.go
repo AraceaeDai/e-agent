@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"eagent/internal/fileio"
-	"eagent/sdk"
-	"eagent/sdk/session"
+	"github.com/AraceaeDai/e-agent/go/internal/fileio"
+	"github.com/AraceaeDai/e-agent/go/sdk"
+	"github.com/AraceaeDai/e-agent/go/sdk/session"
 )
 
 func setTestConfigDir(t *testing.T) string {

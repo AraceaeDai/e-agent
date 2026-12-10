@@ -3,7 +3,7 @@ package workspace
 import (
 	"context"
 
-	"eagent/internal/fileio"
+	"github.com/AraceaeDai/e-agent/go/internal/fileio"
 )
 
 // Files provides versioned edits. Implementations must recheck the version on write.

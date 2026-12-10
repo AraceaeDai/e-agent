@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"eagent/sdk/model"
-	"eagent/sdk/tool"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/tool"
 )
 
 func noopTool(out string) tool.Tool {

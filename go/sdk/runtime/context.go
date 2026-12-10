@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"unicode/utf8"
 
-	"eagent/internal/history"
-	"eagent/internal/wirefmt"
-	"eagent/sdk/event"
-	"eagent/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/internal/history"
+	"github.com/AraceaeDai/e-agent/go/internal/wirefmt"
+	"github.com/AraceaeDai/e-agent/go/sdk/event"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
 )
 
 func (a *Agent) complete(ctx context.Context, rules model.Message, q []model.Message) (model.Message, error) {

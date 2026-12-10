@@ -6,7 +6,7 @@ import (
 	"io"
 	"strings"
 
-	"eagent/sdk/event"
+	"github.com/AraceaeDai/e-agent/go/sdk/event"
 )
 
 func Result(text, lastCommand string, edited bool, err error) string {
