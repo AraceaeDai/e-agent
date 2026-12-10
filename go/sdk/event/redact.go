@@ -9,7 +9,7 @@ import (
 const RedactedPlaceholder = "[redacted]"
 
 // Redact returns a copy of e with all non-empty secrets replaced by
-// "[redacted]" across text, error, tool, and model delta fields.
+// "[redacted]" across text, error, tool, arguments, and model delta fields.
 // If e.Version is 0, it is normalized to SchemaVersion.
 func Redact(e Event, secrets ...string) Event {
 	if e.Version == 0 {
@@ -22,6 +22,7 @@ func Redact(e Event, secrets ...string) Event {
 	e.Text = replacer.Replace(e.Text)
 	e.Error = replacer.Replace(e.Error)
 	e.Tool = replacer.Replace(e.Tool)
+	e.Arguments = replacer.Replace(e.Arguments)
 	e.CallID = replacer.Replace(e.CallID)
 	e.InputKind = replacer.Replace(e.InputKind)
 	e.Delta.Text = replacer.Replace(e.Delta.Text)

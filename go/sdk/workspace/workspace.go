@@ -15,6 +15,11 @@ type Files interface {
 type Runner interface {
 	Run(context.Context, []string) (string, error)
 }
+
+// StreamRunner executes commands while streaming incremental stdout/stderr chunks.
+type StreamRunner interface {
+	RunStream(ctx context.Context, args []string, onOutput func(stream, text string)) (string, error)
+}
 type Workspace interface {
 	Files
 	Runner

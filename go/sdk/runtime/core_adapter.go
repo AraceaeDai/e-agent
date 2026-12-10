@@ -16,7 +16,7 @@ func (a *Agent) loop(ctx context.Context, input string) (string, error) {
 		Execute:  a.execute,
 		BeforeTool: func(h []model.Message, c model.Call) error {
 			a.History = h
-			a.emit(event.Event{Kind: event.ToolRequested, CallID: c.ID, Tool: c.Fn.Name})
+			a.emit(event.Event{Kind: event.ToolRequested, CallID: c.ID, Tool: c.Fn.Name, Arguments: c.Fn.Arguments})
 			a.Started = c.ID
 			return a.save()
 		},

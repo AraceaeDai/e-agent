@@ -57,6 +57,7 @@ const RunStarted = event.RunStarted
 const BudgetEstimated = event.BudgetEstimated
 const CompactRequested = event.CompactRequested
 const ToolRequested = event.ToolRequested
+const ToolOutput = event.ToolOutput
 const ToolResult = event.ToolResult
 const Warning = event.Warning
 const RunFinished = event.RunFinished

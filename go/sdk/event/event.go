@@ -29,6 +29,7 @@ const (
 	BudgetEstimated  EventKind = "budget_estimated"
 	CompactRequested EventKind = "compact_requested"
 	ToolRequested    EventKind = "tool_requested"
+	ToolOutput       EventKind = "tool_output"
 	ToolResult       EventKind = "tool_result"
 	Warning          EventKind = "warning"
 	RunFinished      EventKind = "run_finished"
@@ -43,11 +44,11 @@ type Event struct {
 	// Usage is per request for UsageReported and cumulative for RunFinished.
 	Usage model.Usage
 	// InputKind is "steer" or "follow_up" for InputAccepted.
-	InputKind                 string
-	Kind                      EventKind
-	RunID, SessionID          string
-	Sequence                  int
-	Status                    Status
-	CallID, Tool, Text, Error string
-	Estimate, Reserve, Window int
+	InputKind                            string
+	Kind                                 EventKind
+	RunID, SessionID                     string
+	Sequence                             int
+	Status                               Status
+	CallID, Tool, Arguments, Text, Error string
+	Estimate, Reserve, Window            int
 }

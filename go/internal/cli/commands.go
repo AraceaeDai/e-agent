@@ -40,13 +40,17 @@ func local(a *sdk.Agent, s string) string {
 		}
 		return a.ID
 	case s == "/sessions":
-		xs, err := session.List(a.Dir, a.Root)
+		xs, err := session.ListSummaries(a.Dir, a.Root)
 		if err != nil {
 			return err.Error()
 		}
 		var b strings.Builder
 		for _, v := range xs {
-			fmt.Fprintf(&b, "%s %d messages %.80q\n", v.ID, len(v.History), v.Stop)
+			if !v.UpdatedAt.IsZero() {
+				fmt.Fprintf(&b, "%s %d messages %s %.80q\n", v.ID, v.Messages, v.UpdatedAt.UTC().Format("2006-01-02 15:04"), v.Stop)
+			} else {
+				fmt.Fprintf(&b, "%s %d messages %.80q\n", v.ID, v.Messages, v.Stop)
+			}
 		}
 		return b.String()
 	case strings.HasPrefix(s, "/resume "):
