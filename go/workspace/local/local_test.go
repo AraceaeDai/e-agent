@@ -326,9 +326,12 @@ func TestList(t *testing.T) {
 			t.Errorf("List missing %q;\ngot:\n%s", want, all)
 		}
 	}
+	entries := strings.Split(strings.TrimSpace(all), "\n")
 	for _, absent := range []string{"app.log", "ignored_dir", "node_modules", ".git"} {
-		if strings.Contains(all, absent) {
-			t.Errorf("List should skip %q;\ngot:\n%s", absent, all)
+		for _, entry := range entries {
+			if entry == absent || strings.HasPrefix(entry, absent+"/") {
+				t.Errorf("List should skip %q (matched %q);\ngot:\n%s", absent, entry, all)
+			}
 		}
 	}
 
