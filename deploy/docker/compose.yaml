@@ -5,6 +5,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile
+      target: ${EAGENT_DOCKER_TARGET:-runtime}
     stdin_open: true
     tty: true
     environment:
@@ -14,7 +15,7 @@ services:
       EAGENT_PLAIN: ${EAGENT_PLAIN:-0}
     volumes:
       - work:/workspace
-      - config:/root/.config/eagent
+      - config:/home/eagent/.config/eagent
 volumes:
   work:
     name: ${EAGENT_WORK_VOLUME:-e-agent-work}
