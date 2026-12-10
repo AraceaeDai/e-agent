@@ -1,6 +1,13 @@
 package event
 
-import "eagent/sdk/model"
+import (
+	"time"
+
+	"eagent/sdk/model"
+)
+
+// SchemaVersion is the current Event contract version.
+const SchemaVersion = 1
 
 // Status describes execution, independent of whether a command or test passed.
 type Status string
@@ -30,7 +37,9 @@ const (
 // Event is a synchronous notification. Sequence starts at one per Run.
 // Warnings outside a run have no RunID or sequence.
 type Event struct {
-	Delta model.Delta
+	Version   int
+	Timestamp time.Time
+	Delta     model.Delta
 	// Usage is per request for UsageReported and cumulative for RunFinished.
 	Usage model.Usage
 	// InputKind is "steer" or "follow_up" for InputAccepted.
