@@ -17,6 +17,10 @@ func TestFailedEvidence(t *testing.T) {
 	if !strings.Contains(output.Result("fixed", a.LastCommand, a.Edited, nil), "FAILED") {
 		t.Fatal(output.Result("fixed", a.LastCommand, a.Edited, nil))
 	}
+	a.record(model.Call{ID: "w", Fn: model.Function{Name: "write_file", Arguments: `{"path":"a.go","content":"x"}`}}, model.Message{Text: "--- /dev/null\n+++ b/a.go\n"})
+	if !a.Edited || a.LastCommand != "" || a.LastExit != nil {
+		t.Fatalf("expected write_file to set Edited and reset command state, got Edited=%v LastCommand=%q LastExit=%v", a.Edited, a.LastCommand, a.LastExit)
+	}
 }
 
 func TestSaveRollback(t *testing.T) {

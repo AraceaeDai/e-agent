@@ -15,8 +15,21 @@ func Register(r tool.Registry, ws workspace.Workspace) {
 	add := func(n, desc string, s tool.Args, risk bool, fn func(context.Context, tool.Args) (string, error)) {
 		r.Add(n, tool.Tool{Source: ws.Source(), Description: desc, Schema: s, Risk: risk, Run: fn})
 	}
-	add("search", "Literal text search", tool.Schema("query:string"), false, func(ctx context.Context, p tool.Args) (string, error) {
-		return ws.Search(ctx, p["query"].(string))
+	add("search", "Search workspace files by literal text or regex", tool.Schema("query:string path?:string regex?:boolean"), false, func(ctx context.Context, p tool.Args) (string, error) {
+		query := p["query"].(string)
+		pathFilter, _ := p["path"].(string)
+		regex, _ := p["regex"].(bool)
+		if as, ok := ws.(workspace.AdvancedSearcher); ok {
+			return as.SearchOptions(ctx, workspace.SearchOptions{
+				Query: query,
+				Path:  pathFilter,
+				Regex: regex,
+			})
+		}
+		if pathFilter != "" || regex {
+			return "", errors.New("workspace does not support path or regex search options")
+		}
+		return ws.Search(ctx, query)
 	})
 	add("read_file", "Read numbered lines and full version", tool.Schema("path:string start_line?:integer end_line?:integer"), false, func(_ context.Context, p tool.Args) (string, error) {
 		s, e := ws.Read(p["path"].(string))
@@ -25,11 +38,11 @@ func Register(r tool.Registry, ws workspace.Workspace) {
 		}
 		ls := strings.Split(s, "\n")
 		lo, hi := 1, len(ls)
-		if v, ok := p["start_line"].(float64); ok {
-			lo = int(v)
+		if v, ok := optInt(p, "start_line"); ok {
+			lo = v
 		}
-		if v, ok := p["end_line"].(float64); ok {
-			hi = int(v)
+		if v, ok := optInt(p, "end_line"); ok {
+			hi = v
 		}
 		if lo < 1 || hi < lo {
 			return "", errors.New("invalid range")
@@ -50,4 +63,40 @@ func Register(r tool.Registry, ws workspace.Workspace) {
 		Preview: func(p tool.Args) (string, error) { return edit(p, false) },
 		Run:     func(_ context.Context, p tool.Args) (string, error) { return edit(p, true) },
 	})
+	if w, ok := ws.(workspace.Writer); ok {
+		writeFile := func(p tool.Args, write bool) (string, error) {
+			return w.Write(p["path"].(string), p["content"].(string), write)
+		}
+		r.Add("write_file", tool.Tool{
+			Source: ws.Source(), Description: "Create or overwrite a file in workspace",
+			Schema: tool.Schema("path:string content:string"), Risk: true,
+			Preview: func(p tool.Args) (string, error) { return writeFile(p, false) },
+			Run:     func(_ context.Context, p tool.Args) (string, error) { return writeFile(p, true) },
+		})
+	}
+	if l, ok := ws.(workspace.Lister); ok {
+		add("list_files", "List files and directories in workspace", tool.Schema("path?:string pattern?:string max_depth?:integer"), false, func(ctx context.Context, p tool.Args) (string, error) {
+			subPath, _ := p["path"].(string)
+			pattern, _ := p["pattern"].(string)
+			maxDepth := 0
+			if v, ok := optInt(p, "max_depth"); ok {
+				if v < 0 {
+					return "", errors.New("invalid max_depth")
+				}
+				maxDepth = v
+			}
+			return l.List(ctx, subPath, pattern, maxDepth)
+		})
+	}
+}
+
+func optInt(p tool.Args, key string) (int, bool) {
+	switch v := p[key].(type) {
+	case float64:
+		return int(v), true
+	case int:
+		return v, true
+	default:
+		return 0, false
+	}
 }

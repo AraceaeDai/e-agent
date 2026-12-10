@@ -20,6 +20,7 @@ type Session struct {
 	LastCommand                string
 	Cut                        int
 	Summary                    string
+	Folded                     map[string]string `json:",omitempty"`
 	Pending                    *skill.Skill
 	Used                       []skill.Skill
 	Sources                    []string
