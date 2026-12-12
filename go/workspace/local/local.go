@@ -25,6 +25,7 @@ type Dir string
 var (
 	_ workspace.Workspace        = Dir("")
 	_ workspace.StreamRunner     = Dir("")
+	_ workspace.OptionRunner     = Dir("")
 	_ workspace.Writer           = Dir("")
 	_ workspace.Lister           = Dir("")
 	_ workspace.AdvancedSearcher = Dir("")
@@ -258,10 +259,18 @@ func (root Dir) Edit(path, version, old, next string, write bool) (string, error
 		return "", e
 	}
 
-	if workspace.Version(s) != version || old == "" || strings.Count(s, old) != 1 {
-		return "", errors.New("version or match conflict, reread")
+	if cur := workspace.Version(s); cur != version {
+		return "", fmt.Errorf("version conflict (current %s), reread", cur)
 	}
-	updated := strings.Replace(s, old, next, 1)
+	if old == "" {
+		return "", errors.New("empty old text, reread")
+	}
+
+	updated, err := applyEditMatch(s, old, next)
+	if err != nil {
+		return "", err
+	}
+
 	diff := wirefmt.Clip(unifiedDiff(filepath.ToSlash(filepath.Clean(path)), s, updated, true))
 	if write {
 		r, e := os.OpenRoot(d)
@@ -276,6 +285,167 @@ func (root Dir) Edit(path, version, old, next string, write bool) (string, error
 		return diff, fileio.Replace(d, path, updated, i.Mode().Perm())
 	}
 	return diff, nil
+}
+
+func usesCRLF(s string) bool {
+	return strings.Contains(s, "\r\n") && !strings.Contains(strings.ReplaceAll(s, "\r\n", ""), "\n")
+}
+
+func mapNormSpan(s string, normStart, normEnd int) (int, int) {
+	sStart, sEnd := -1, -1
+	normPos := 0
+	for i := 0; i < len(s); {
+		if normPos == normStart && sStart < 0 {
+			sStart = i
+		}
+		if normPos == normEnd && sEnd < 0 {
+			sEnd = i
+			break
+		}
+		if s[i] == '\r' && i+1 < len(s) && s[i+1] == '\n' {
+			i += 2
+		} else {
+			i++
+		}
+		normPos++
+	}
+	if sStart < 0 && normPos == normStart {
+		sStart = len(s)
+	}
+	if sEnd < 0 && normPos == normEnd {
+		sEnd = len(s)
+	}
+	return sStart, sEnd
+}
+
+type fileLine struct {
+	start      int
+	contentEnd int
+	end        int
+	trimmed    string
+}
+
+func parseFileLines(s string) []fileLine {
+	if s == "" {
+		return nil
+	}
+	var lines []fileLine
+	start := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\n' {
+			contentEnd := i
+			if contentEnd > start && s[contentEnd-1] == '\r' {
+				contentEnd--
+			}
+			lines = append(lines, fileLine{
+				start:      start,
+				contentEnd: contentEnd,
+				end:        i + 1,
+				trimmed:    strings.TrimRight(s[start:contentEnd], " \t\r"),
+			})
+			start = i + 1
+		}
+	}
+	if start < len(s) {
+		lines = append(lines, fileLine{
+			start:      start,
+			contentEnd: len(s),
+			end:        len(s),
+			trimmed:    strings.TrimRight(s[start:], " \t\r"),
+		})
+	}
+	return lines
+}
+
+func applyEditMatch(s, old, next string) (string, error) {
+	count := strings.Count(s, old)
+	if count == 1 {
+		return strings.Replace(s, old, next, 1), nil
+	}
+	if count > 1 {
+		return "", fmt.Errorf("multiple matches (%d) conflict, reread", count)
+	}
+
+	// Fallback a: line-ending normalization (\r\n vs \n).
+	normS := strings.ReplaceAll(s, "\r\n", "\n")
+	normOld := strings.ReplaceAll(old, "\r\n", "\n")
+	if normOld != "" {
+		c := strings.Count(normS, normOld)
+		if c > 1 {
+			return "", fmt.Errorf("multiple matches (%d) conflict, reread", c)
+		}
+		if c == 1 {
+			idx := strings.Index(normS, normOld)
+			sStart, sEnd := mapNormSpan(s, idx, idx+len(normOld))
+			adaptedNext := strings.ReplaceAll(next, "\r\n", "\n")
+			if usesCRLF(s) {
+				adaptedNext = strings.ReplaceAll(adaptedNext, "\n", "\r\n")
+			}
+			return s[:sStart] + adaptedNext + s[sEnd:], nil
+		}
+	}
+
+	// Fallback b: trailing horizontal whitespace (' ' and '\t') insensitive full-line block match.
+	oldBody := old
+	oldHadTrailingNL := false
+	if strings.HasSuffix(oldBody, "\r\n") {
+		oldBody = strings.TrimSuffix(oldBody, "\r\n")
+		oldHadTrailingNL = true
+	} else if strings.HasSuffix(oldBody, "\n") {
+		oldBody = strings.TrimSuffix(oldBody, "\n")
+		oldHadTrailingNL = true
+	}
+
+	var oldLines []string
+	if oldBody != "" || !oldHadTrailingNL {
+		rawOld := strings.Split(strings.ReplaceAll(oldBody, "\r\n", "\n"), "\n")
+		oldLines = make([]string, len(rawOld))
+		for i, line := range rawOld {
+			oldLines[i] = strings.TrimRight(line, " \t\r")
+		}
+	}
+
+	sLines := parseFileLines(s)
+	matchIdx := -1
+	matchCount := 0
+	if len(oldLines) > 0 && len(sLines) >= len(oldLines) {
+		for i := 0; i <= len(sLines)-len(oldLines); i++ {
+			matched := true
+			for j, want := range oldLines {
+				if sLines[i+j].trimmed != want {
+					matched = false
+					break
+				}
+			}
+			if matched {
+				matchIdx = i
+				matchCount++
+			}
+		}
+	}
+	if matchCount > 1 {
+		return "", errors.New("multiple fuzzy matches conflict, reread")
+	}
+	if matchCount == 0 {
+		return "", errors.New("no match conflict, reread")
+	}
+
+	first := sLines[matchIdx]
+	last := sLines[matchIdx+len(oldLines)-1]
+	if next == "" && oldHadTrailingNL {
+		return s[:first.start] + s[last.end:], nil
+	}
+	nextBody := next
+	if strings.HasSuffix(nextBody, "\r\n") {
+		nextBody = strings.TrimSuffix(nextBody, "\r\n")
+	} else if strings.HasSuffix(nextBody, "\n") {
+		nextBody = strings.TrimSuffix(nextBody, "\n")
+	}
+	adaptedNext := strings.ReplaceAll(nextBody, "\r\n", "\n")
+	if usesCRLF(s) {
+		adaptedNext = strings.ReplaceAll(adaptedNext, "\n", "\r\n")
+	}
+	return s[:first.start] + adaptedNext + s[last.contentEnd:], nil
 }
 
 func (root Dir) Write(path, content string, write bool) (string, error) {
@@ -318,14 +488,44 @@ func (root Dir) Run(ctx context.Context, args []string) (string, error) {
 }
 
 func (root Dir) RunStream(ctx context.Context, args []string, onOutput func(stream, text string)) (string, error) {
+	return root.RunWithOptions(ctx, args, workspace.CommandOptions{}, onOutput)
+}
+
+func (root Dir) RunWithOptions(ctx context.Context, args []string, opts workspace.CommandOptions, onOutput func(stream, text string)) (string, error) {
 	d := string(root)
 	if len(args) == 0 {
 		return "", errors.New("empty command")
 	}
-	ctx, c := context.WithTimeout(ctx, 2*time.Minute)
+	cmdDir := d
+	if sub := strings.TrimSpace(opts.Workdir); sub != "" {
+		clean := filepath.Clean(sub)
+		if clean != "." {
+			if !filepath.IsLocal(clean) {
+				return "", errors.New("workdir escapes workspace root")
+			}
+			r, err := os.OpenRoot(d)
+			if err != nil {
+				return "", err
+			}
+			info, err := r.Stat(clean)
+			r.Close()
+			if err != nil {
+				return "", err
+			}
+			if !info.IsDir() {
+				return "", errors.New("workdir is not a directory")
+			}
+			cmdDir = filepath.Join(d, clean)
+		}
+	}
+	timeout := 2 * time.Minute
+	if opts.Timeout > 0 {
+		timeout = opts.Timeout
+	}
+	ctx, c := context.WithTimeout(ctx, timeout)
 	defer c()
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
-	cmd.Dir = d
+	cmd.Dir = cmdDir
 	cmd.WaitDelay = time.Second
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {
