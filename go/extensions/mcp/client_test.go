@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -559,6 +560,317 @@ func TestConnectSubprocess(t *testing.T) {
 	})
 }
 
+func TestParseConfigFormatsAndValidation(t *testing.T) {
+	t.Run("standard_mcpServers_format", func(t *testing.T) {
+		raw := `{
+			"mcpServers": {
+				"fs": {
+					"command": "npx",
+					"args": ["-y", "srv-fs"],
+					"env": {"NODE_ENV": "test"},
+					"cwd": "tools/fs"
+				}
+			}
+		}`
+		got, err := ParseConfig(raw)
+		if err != nil {
+			t.Fatalf("ParseConfig failed: %v", err)
+		}
+		srv, ok := got["fs"]
+		if !ok {
+			t.Fatalf("missing fs server: %+v", got)
+		}
+		if srv.Command != "npx" || len(srv.Args) != 2 || srv.Args[0] != "-y" || srv.Args[1] != "srv-fs" {
+			t.Fatalf("unexpected command/args: %+v", srv)
+		}
+		if srv.Env["NODE_ENV"] != "test" || srv.Cwd != "tools/fs" {
+			t.Fatalf("unexpected env/cwd: %+v", srv)
+		}
+	})
+
+	t.Run("legacy_argv_map_format", func(t *testing.T) {
+		got, err := ParseConfig(`{"demo":["/bin/echo","hello"]}`)
+		if err != nil {
+			t.Fatalf("ParseConfig legacy failed: %v", err)
+		}
+		srv := got["demo"]
+		if srv.Command != "/bin/echo" || len(srv.Args) != 1 || srv.Args[0] != "hello" {
+			t.Fatalf("unexpected legacy server config: %+v", srv)
+		}
+	})
+
+	t.Run("reject_invalid_configs", func(t *testing.T) {
+		cases := []struct {
+			name string
+			raw  string
+			want string
+		}{
+			{
+				name: "not_json",
+				raw:  "not-json",
+				want: "EAGENT_MCP",
+			},
+			{
+				name: "null_top_level",
+				raw:  "null",
+				want: "EAGENT_MCP",
+			},
+			{
+				name: "unknown_top_level_with_mcpServers",
+				raw:  `{"mcpServers":{},"extra":true}`,
+				want: "invalid mcpServers config",
+			},
+			{
+				name: "unknown_top_level_object_without_mcpServers",
+				raw:  `{"servers":{"fs":{"command":"npx"}}}`,
+				want: "EAGENT_MCP",
+			},
+			{
+				name: "unknown_field_in_server_config",
+				raw:  `{"mcpServers":{"fs":{"command":"npx","bogus":1}}}`,
+				want: "invalid mcpServers config",
+			},
+			{
+				name: "null_mcpServers",
+				raw:  `{"mcpServers":null}`,
+				want: "mcpServers must be an object",
+			},
+			{
+				name: "missing_command_in_mcpServers",
+				raw:  `{"mcpServers":{"fs":{"args":["-y"]}}}`,
+				want: "missing server command",
+			},
+			{
+				name: "blank_command_in_mcpServers",
+				raw:  `{"mcpServers":{"fs":{"command":"   "}}}`,
+				want: "missing server command",
+			},
+			{
+				name: "null_server_entry_in_mcpServers",
+				raw:  `{"mcpServers":{"fs":null}}`,
+				want: "missing server command",
+			},
+			{
+				name: "missing_command_in_legacy",
+				raw:  `{"fs":[]}`,
+				want: "missing server command",
+			},
+			{
+				name: "blank_command_in_legacy",
+				raw:  `{"fs":["  "]}`,
+				want: "missing server command",
+			},
+			{
+				name: "empty_server_name",
+				raw:  `{"mcpServers":{"":{"command":"npx"}}}`,
+				want: "invalid MCP server name",
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, err := ParseConfig(tc.raw)
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("ParseConfig(%s) err = %v, want substring %q", tc.raw, err, tc.want)
+				}
+			})
+		}
+	})
+}
+
+func TestConnectProjectAndWorkspaceContainment(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GO_WANT_MCP_HELPER", "1")
+	t.Setenv("MCP_HELPER_MODE", "ok-2025")
+	t.Setenv("MCP_TEST_TAG", "inherited")
+
+	t.Run("no_config_returns_noop", func(t *testing.T) {
+		root := t.TempDir()
+		r := tool.Registry{}
+		closeAll, err := ConnectProject(r, root, "")
+		if err != nil {
+			t.Fatalf("ConnectProject empty failed: %v", err)
+		}
+		closeAll()
+		if len(r) != 0 {
+			t.Fatalf("expected empty registry, got %v", r)
+		}
+	})
+
+	t.Run("malformed_mcp_json_returns_error", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, ".mcp.json"), []byte("{bad json"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		r := tool.Registry{}
+		closeAll, err := ConnectProject(r, root, "")
+		defer closeAll()
+		if err == nil || !strings.Contains(err.Error(), ".mcp.json") {
+			t.Fatalf("expected .mcp.json error, got %v", err)
+		}
+	})
+
+	t.Run("mcp_json_with_env_cwd_and_env_override_merge", func(t *testing.T) {
+		root := t.TempDir()
+		subDir := filepath.Join(root, "tools", "helper")
+		if err := os.MkdirAll(subDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		projectCfg, err := json.Marshal(map[string]any{
+			"mcpServers": map[string]ServerConfig{
+				"alpha": {
+					Command: exe,
+					Args:    []string{"-test.run=^TestMCPHelperProcess$"},
+					Env:     map[string]string{"MCP_TEST_TAG": "from-alpha-file"},
+					Cwd:     "tools/helper",
+				},
+				"shared": {
+					Command: exe,
+					Args:    []string{"-test.run=^TestMCPHelperProcess$"},
+					Env:     map[string]string{"MCP_TEST_TAG": "from-shared-file"},
+					Cwd:     ".",
+				},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, ".mcp.json"), projectCfg, 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// EAGENT_MCP overrides "shared" and adds "zeta".
+		envCfg, err := json.Marshal(map[string]any{
+			"mcpServers": map[string]ServerConfig{
+				"shared": {
+					Command: exe,
+					Args:    []string{"-test.run=^TestMCPHelperProcess$"},
+					Env:     map[string]string{"MCP_TEST_TAG": "from-shared-env"},
+					Cwd:     ".",
+				},
+				"zeta": {
+					Command: exe,
+					Args:    []string{"-test.run=^TestMCPHelperProcess$"},
+					Env:     map[string]string{"MCP_TEST_TAG": "from-zeta-env"},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		r := tool.Registry{}
+		closeAll, err := ConnectProject(r, root, string(envCfg))
+		if err != nil {
+			t.Fatalf("ConnectProject failed: %v", err)
+		}
+		defer closeAll()
+
+		alphaOut, err := r["alpha__info"].Run(context.Background(), tool.Args{})
+		if err != nil {
+			t.Fatalf("alpha__info failed: %v", err)
+		}
+		realSubDir, err := filepath.EvalSymlinks(subDir)
+		if err != nil {
+			realSubDir = subDir
+		}
+		if !strings.Contains(alphaOut, "tag=from-alpha-file") || !strings.Contains(alphaOut, "cwd="+realSubDir) {
+			t.Fatalf("alpha__info unexpected output: %s (want cwd=%s)", alphaOut, realSubDir)
+		}
+
+		sharedOut, err := r["shared__info"].Run(context.Background(), tool.Args{})
+		if err != nil {
+			t.Fatalf("shared__info failed: %v", err)
+		}
+		realRoot, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			realRoot = root
+		}
+		if !strings.Contains(sharedOut, "tag=from-shared-env") || !strings.Contains(sharedOut, "cwd="+realRoot) {
+			t.Fatalf("shared__info should use EAGENT_MCP override and root cwd, got: %s", sharedOut)
+		}
+
+		zetaOut, err := r["zeta__info"].Run(context.Background(), tool.Args{})
+		if err != nil || !strings.Contains(zetaOut, "tag=from-zeta-env") {
+			t.Fatalf("zeta__info unexpected: (%s, %v)", zetaOut, err)
+		}
+	})
+
+	t.Run("rejects_cwd_escaping_workspace", func(t *testing.T) {
+		root := t.TempDir()
+		outside := t.TempDir()
+		regularFile := filepath.Join(root, "not-a-dir.txt")
+		if err := os.WriteFile(regularFile, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		escapeLink := filepath.Join(root, "escape-link")
+		hasSymlink := os.Symlink(outside, escapeLink) == nil
+
+		badCwds := []string{
+			"../outside",
+			"sub/../../outside",
+			outside,
+			"not-a-dir.txt",
+			"missing-subdir",
+		}
+		if hasSymlink {
+			badCwds = append(badCwds, "escape-link")
+		}
+
+		for _, badCwd := range badCwds {
+			t.Run(badCwd, func(t *testing.T) {
+				cfgBytes, err := json.Marshal(map[string]any{
+					"mcpServers": map[string]ServerConfig{
+						"bad": {
+							Command: exe,
+							Args:    []string{"-test.run=^TestMCPHelperProcess$"},
+							Cwd:     badCwd,
+						},
+					},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(root, ".mcp.json"), cfgBytes, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				r := tool.Registry{}
+				closeAll, err := ConnectProject(r, root, "")
+				defer closeAll()
+				if err == nil {
+					t.Fatalf("expected error for escaping/invalid cwd %q, but ConnectProject succeeded", badCwd)
+				}
+				if len(r) != 0 {
+					t.Fatalf("registry should be empty on failed ConnectProject, got %v", r)
+				}
+			})
+		}
+
+		// Direct Connect (root == "") also rejects relative .. escape.
+		escapeCfg, err := json.Marshal(map[string]any{
+			"mcpServers": map[string]ServerConfig{
+				"bad": {
+					Command: exe,
+					Args:    []string{"-test.run=^TestMCPHelperProcess$"},
+					Cwd:     "../escape",
+				},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := tool.Registry{}
+		closeAll, err := Connect(r, string(escapeCfg))
+		defer closeAll()
+		if err == nil {
+			t.Fatal("expected Connect to reject relative escaping cwd")
+		}
+	})
+}
+
 func TestMCPHelperProcess(t *testing.T) {
 	if os.Getenv("GO_WANT_MCP_HELPER") != "1" {
 		return
@@ -601,8 +913,16 @@ func TestMCPHelperProcess(t *testing.T) {
 			}})
 		case "tools/call":
 			name, _ := req.Params["name"].(string)
+			text := "called:" + name
+			if name == "info" {
+				wd, _ := os.Getwd()
+				if realWd, err := filepath.EvalSymlinks(wd); err == nil {
+					wd = realWd
+				}
+				text = fmt.Sprintf("called:info|cwd=%s|tag=%s", wd, os.Getenv("MCP_TEST_TAG"))
+			}
 			_ = enc.Encode(tool.Args{"jsonrpc": "2.0", "id": req.ID, "result": tool.Args{
-				"content": []any{tool.Args{"type": "text", "text": "called:" + name}},
+				"content": []any{tool.Args{"type": "text", "text": text}},
 			}})
 		}
 	}
