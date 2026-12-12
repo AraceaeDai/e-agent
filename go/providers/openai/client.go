@@ -41,10 +41,11 @@ type Config struct {
 	MaxRetries   int // 0 defaults to 2; negative disables retries.
 	RetryBase    time.Duration
 	IncludeUsage bool
+	Reasoning    string
 	HTTPClient   *http.Client
 }
 
-// ConfigFromEnv builds a Config from OPENAI_* and EAGENT_STREAM_USAGE environment variables.
+// ConfigFromEnv builds a Config from OPENAI_* and EAGENT_* environment variables.
 func ConfigFromEnv() Config {
 	base := os.Getenv("OPENAI_BASE_URL")
 	if base == "" {
@@ -58,6 +59,7 @@ func ConfigFromEnv() Config {
 		MaxRetries:   defaultMaxRetries,
 		RetryBase:    defaultRetryBase,
 		IncludeUsage: os.Getenv("EAGENT_STREAM_USAGE") != "0",
+		Reasoning:    strings.TrimSpace(os.Getenv("EAGENT_REASONING")),
 	}
 }
 
@@ -103,16 +105,37 @@ func (c *Client) Stream(ctx context.Context, q model.Request, emit func(model.De
 }
 
 type usage struct {
-	Input  int `json:"prompt_tokens"`
-	Output int `json:"completion_tokens"`
-	Total  int `json:"total_tokens"`
+	Input               int `json:"prompt_tokens"`
+	Output              int `json:"completion_tokens"`
+	Total               int `json:"total_tokens"`
+	PromptTokensDetails *struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+	PromptCacheHitTokens    int `json:"prompt_cache_hit_tokens"`
+	CompletionTokensDetails *struct {
+		ReasoningTokens int `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details"`
 }
 
 func (u *usage) counts() *model.Usage {
 	if u == nil {
 		return nil
 	}
-	return &model.Usage{InputTokens: u.Input, OutputTokens: u.Output, TotalTokens: u.Total}
+	cached := u.PromptCacheHitTokens
+	if u.PromptTokensDetails != nil && u.PromptTokensDetails.CachedTokens > 0 {
+		cached = u.PromptTokensDetails.CachedTokens
+	}
+	var reasoning int
+	if u.CompletionTokensDetails != nil {
+		reasoning = u.CompletionTokensDetails.ReasoningTokens
+	}
+	return &model.Usage{
+		InputTokens:     u.Input,
+		OutputTokens:    u.Output,
+		TotalTokens:     u.Total,
+		CachedTokens:    cached,
+		ReasoningTokens: reasoning,
+	}
 }
 
 func (c *Client) httpClient() *http.Client {
@@ -135,7 +158,7 @@ func (c *Client) request(ctx context.Context, q model.Request, stream bool, emit
 	if key == "" || q.Model == "" {
 		return fail("set OPENAI_MODEL and OPENAI_API_KEY")
 	}
-	b, e := requestBodyWithOptions(q, base, stream, c.cfg.IncludeUsage)
+	b, e := requestBodyWithConfig(q, base, stream, c.cfg.IncludeUsage, c.cfg.Reasoning)
 	if e != nil {
 		return fail("invalid request")
 	}
@@ -197,6 +220,7 @@ func (c *Client) request(ctx context.Context, q model.Request, stream bool, emit
 		return fail("empty or invalid assistant message")
 	}
 	m.Text = strings.ReplaceAll(m.Text, key, "[redacted]")
+	m.Reasoning = strings.ReplaceAll(m.Reasoning, key, "[redacted]")
 	return m, nil
 }
 
@@ -313,16 +337,44 @@ func isWindowError(code, errType, msg string) bool {
 }
 
 // Keep provider-specific options out of the shared model protocol.
-// The session does not retain reasoning content across tool calls.
 func requestBody(q model.Request, base string, stream bool) ([]byte, error) {
 	return requestBodyWithOptions(q, base, stream, true)
 }
 
 func requestBodyWithOptions(q model.Request, base string, stream, includeUsage bool) ([]byte, error) {
+	return requestBodyWithConfig(q, base, stream, includeUsage, "")
+}
+
+func requestBodyWithConfig(q model.Request, base string, stream, includeUsage bool, reasoning string) ([]byte, error) {
 	endpoint := strings.TrimRight(base, "/")
 	deepseek := endpoint == "https://api.deepseek.com" || endpoint == "https://api.deepseek.com/v1"
+	rMode := strings.ToLower(strings.TrimSpace(reasoning))
+
+	var thinking json.RawMessage
+	var effort string
+	switch rMode {
+	case "", "disabled", "off":
+		if deepseek {
+			thinking = json.RawMessage(`{"type":"disabled"}`)
+		}
+	case "enabled", "on":
+		if deepseek {
+			thinking = json.RawMessage(`{"type":"enabled"}`)
+		}
+	case "low", "medium", "high":
+		if deepseek {
+			thinking = json.RawMessage(`{"type":"enabled"}`)
+		} else {
+			effort = rMode
+		}
+	default:
+		if deepseek {
+			thinking = json.RawMessage(`{"type":"disabled"}`)
+		}
+	}
+
 	raw, err := json.Marshal(q)
-	if err != nil || (!stream && !deepseek) {
+	if err != nil || (!stream && len(thinking) == 0 && effort == "") {
 		return raw, err
 	}
 	// Request.MarshalJSON removes local usage metadata from history.
@@ -330,8 +382,15 @@ func requestBodyWithOptions(q model.Request, base string, stream, includeUsage b
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return nil, err
 	}
-	if deepseek {
-		fields["thinking"] = json.RawMessage(`{"type":"disabled"}`)
+	if len(thinking) > 0 {
+		fields["thinking"] = thinking
+	}
+	if effort != "" {
+		b, err := json.Marshal(effort)
+		if err != nil {
+			return nil, err
+		}
+		fields["reasoning_effort"] = b
 	}
 	if stream {
 		fields["stream"] = json.RawMessage("true")

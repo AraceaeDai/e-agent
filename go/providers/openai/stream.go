@@ -23,9 +23,10 @@ type choice struct {
 	Index  int
 	Finish string `json:"finish_reason"`
 	Delta  struct {
-		Role    string
-		Content string
-		Calls   []fragment `json:"tool_calls"`
+		Role      string
+		Content   string
+		Reasoning string     `json:"reasoning_content"`
+		Calls     []fragment `json:"tool_calls"`
 	}
 }
 type chunk struct {
@@ -64,16 +65,17 @@ func (f *field) append(part, key string, final, redact bool) (string, error) {
 
 type partialCall struct{ id, name, args field }
 type assembly struct {
-	key    string
-	emit   func(model.Delta)
-	text   field
-	calls  map[int]*partialCall
-	finish string
-	usage  *model.Usage
+	key       string
+	emit      func(model.Delta)
+	text      field
+	reasoning field
+	calls     map[int]*partialCall
+	finish    string
+	usage     *model.Usage
 }
 
 func (a *assembly) send(d model.Delta) {
-	if a.emit != nil && (d.Text != "" || d.CallID != "" || d.Tool != "" || d.Arguments != "") {
+	if a.emit != nil && (d.Text != "" || d.Reasoning != "" || d.CallID != "" || d.Tool != "" || d.Arguments != "") {
 		a.emit(d)
 	}
 }
@@ -119,6 +121,8 @@ func (a *assembly) consume(data string) error {
 	if c.Delta.Role != "" && c.Delta.Role != "assistant" {
 		return errStream
 	}
+	reasoning, _ := a.reasoning.append(c.Delta.Reasoning, a.key, false, true)
+	a.send(model.Delta{Reasoning: reasoning})
 	text, _ := a.text.append(c.Delta.Content, a.key, false, true)
 	a.send(model.Delta{Text: text})
 	for _, f := range c.Delta.Calls {
@@ -142,9 +146,16 @@ func (a *assembly) complete() (model.Message, error) {
 	if (len(a.calls) == 0 && a.finish != "stop") || (len(a.calls) > 0 && a.finish != "tool_calls") {
 		return model.Message{}, errStream
 	}
+	reasoningTail, _ := a.reasoning.append("", a.key, true, true)
+	a.send(model.Delta{Reasoning: reasoningTail})
 	tail, _ := a.text.append("", a.key, true, true)
 	a.send(model.Delta{Text: tail})
-	m := model.Message{Role: "assistant", Text: a.text.value.String(), Usage: a.usage}
+	m := model.Message{
+		Role:      "assistant",
+		Text:      a.text.value.String(),
+		Reasoning: a.reasoning.value.String(),
+		Usage:     a.usage,
+	}
 	if len(a.calls) == 0 && strings.TrimSpace(m.Text) == "" {
 		return model.Message{}, errStream
 	}
