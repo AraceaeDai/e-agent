@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"time"
 
 	"github.com/AraceaeDai/e-agent/go/internal/fileio"
 )
@@ -20,6 +21,18 @@ type Runner interface {
 type StreamRunner interface {
 	RunStream(ctx context.Context, args []string, onOutput func(stream, text string)) (string, error)
 }
+
+// CommandOptions configures optional working directory scoping and execution timeout.
+type CommandOptions struct {
+	Workdir string
+	Timeout time.Duration
+}
+
+// OptionRunner executes commands with custom CommandOptions and optional streaming output.
+type OptionRunner interface {
+	RunWithOptions(ctx context.Context, args []string, opts CommandOptions, onOutput func(stream, text string)) (string, error)
+}
+
 type Workspace interface {
 	Files
 	Runner

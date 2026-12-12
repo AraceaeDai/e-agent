@@ -61,7 +61,16 @@ func Register(r tool.Registry, ws workspace.Workspace) {
 		Source: ws.Source(), Description: "Replace one exact match using read_file version",
 		Schema: tool.Schema("path:string version:string old:string new:string"), Risk: true,
 		Preview: func(p tool.Args) (string, error) { return edit(p, false) },
-		Run:     func(_ context.Context, p tool.Args) (string, error) { return edit(p, true) },
+		Run: func(_ context.Context, p tool.Args) (string, error) {
+			diff, err := edit(p, true)
+			if err != nil {
+				return "", err
+			}
+			if updated, rerr := ws.Read(p["path"].(string)); rerr == nil {
+				return wirefmt.Clip(fmt.Sprintf("version %s\n%s", workspace.Version(updated), diff)), nil
+			}
+			return diff, nil
+		},
 	})
 	if w, ok := ws.(workspace.Writer); ok {
 		writeFile := func(p tool.Args, write bool) (string, error) {
@@ -71,7 +80,13 @@ func Register(r tool.Registry, ws workspace.Workspace) {
 			Source: ws.Source(), Description: "Create or overwrite a file in workspace",
 			Schema: tool.Schema("path:string content:string"), Risk: true,
 			Preview: func(p tool.Args) (string, error) { return writeFile(p, false) },
-			Run:     func(_ context.Context, p tool.Args) (string, error) { return writeFile(p, true) },
+			Run: func(_ context.Context, p tool.Args) (string, error) {
+				diff, err := writeFile(p, true)
+				if err != nil {
+					return "", err
+				}
+				return wirefmt.Clip(fmt.Sprintf("version %s\n%s", workspace.Version(p["content"].(string)), diff)), nil
+			},
 		})
 	}
 	if l, ok := ws.(workspace.Lister); ok {

@@ -118,30 +118,50 @@ func TestFileToolsWithLocalWorkspace(t *testing.T) {
 	if denied.Text != "error: denied" {
 		t.Fatalf("expected denied error, got %q", denied.Text)
 	}
-	if !strings.Contains(sawPreview, "--- a/pkg/calc.go") || !strings.Contains(sawPreview, "+	return a + b") {
-		t.Fatalf("expected unified diff in approval preview, got:\n%s", sawPreview)
+	if strings.HasPrefix(sawPreview, "version ") || !strings.Contains(sawPreview, "--- a/pkg/calc.go") || !strings.Contains(sawPreview, "+	return a + b") {
+		t.Fatalf("expected pure unified diff in approval preview, got:\n%s", sawPreview)
 	}
 	b, _ := os.ReadFile(filepath.Join(root, "pkg", "calc.go"))
 	if strings.Contains(string(b), "a + b") {
 		t.Fatal("denied edit_file modified file")
 	}
 
-	// edit_file: approved applies change.
+	// edit_file: approved applies change and returns new version header + diff.
+	var approvedEditPreview string
 	edited := reg.Exec(ctx, makeCall("5", "edit_file", tool.Args{
 		"path":    "pkg/calc.go",
 		"version": ver,
 		"old":     "a - b",
 		"new":     "a + b",
-	}), func(string) bool { return true })
-	if !strings.Contains(edited.Text, "+	return a + b") {
-		t.Fatalf("unexpected edit_file output:\n%s", edited.Text)
-	}
+	}), func(detail string) bool {
+		approvedEditPreview = detail
+		return true
+	})
 	b, _ = os.ReadFile(filepath.Join(root, "pkg", "calc.go"))
 	if !strings.Contains(string(b), "a + b") {
 		t.Fatalf("file was not updated: %q", string(b))
 	}
+	wantEditVer := workspace.Version(string(b))
+	if !strings.HasPrefix(edited.Text, "version "+wantEditVer+"\n") || !strings.Contains(edited.Text, "+	return a + b") {
+		t.Fatalf("expected version %s header on edit_file output, got:\n%s", wantEditVer, edited.Text)
+	}
+	// Preview passed inside Detail ("<source> edit_file <preview>") must not start with "version ".
+	if strings.Contains(approvedEditPreview, "edit_file version ") {
+		t.Fatalf("expected pure diff preview in approval detail, got:\n%s", approvedEditPreview)
+	}
 
-	// write_file: denied approval must not create file or directories.
+	// Chained edit_file using version returned from previous edit_file without intermediate read_file.
+	chained := reg.Exec(ctx, makeCall("5b", "edit_file", tool.Args{
+		"path":    "pkg/calc.go",
+		"version": wantEditVer,
+		"old":     "func Add(",
+		"new":     "func Sum(",
+	}), func(string) bool { return true })
+	if strings.HasPrefix(chained.Text, "error:") || !strings.HasPrefix(chained.Text, "version ") {
+		t.Fatalf("chained edit_file failed:\n%s", chained.Text)
+	}
+
+	// write_file: denied approval must not create file or directories; preview is pure diff.
 	var writePreview string
 	wDenied := reg.Exec(ctx, makeCall("6", "write_file", tool.Args{
 		"path":    "newdir/hello.txt",
@@ -153,24 +173,37 @@ func TestFileToolsWithLocalWorkspace(t *testing.T) {
 	if wDenied.Text != "error: denied" {
 		t.Fatalf("expected denied error, got %q", wDenied.Text)
 	}
-	if !strings.Contains(writePreview, "--- /dev/null") || !strings.Contains(writePreview, "+++ b/newdir/hello.txt") {
-		t.Fatalf("expected new-file unified diff preview, got:\n%s", writePreview)
+	if strings.Contains(writePreview, "write_file version ") || !strings.Contains(writePreview, "--- /dev/null") || !strings.Contains(writePreview, "+++ b/newdir/hello.txt") {
+		t.Fatalf("expected pure new-file unified diff preview, got:\n%s", writePreview)
 	}
 	if _, err := os.Stat(filepath.Join(root, "newdir")); !os.IsNotExist(err) {
 		t.Fatal("denied write_file created parent directory")
 	}
 
-	// write_file: approved creates file.
+	// write_file: approved creates file and returns new version header + diff.
+	const writtenContent = "hello\nworld\n"
 	wOK := reg.Exec(ctx, makeCall("7", "write_file", tool.Args{
 		"path":    "newdir/hello.txt",
-		"content": "hello\nworld\n",
+		"content": writtenContent,
 	}), func(string) bool { return true })
-	if !strings.Contains(wOK.Text, "+hello") {
-		t.Fatalf("unexpected write_file output:\n%s", wOK.Text)
+	wantWriteVer := workspace.Version(writtenContent)
+	if !strings.HasPrefix(wOK.Text, "version "+wantWriteVer+"\n") || !strings.Contains(wOK.Text, "+hello") {
+		t.Fatalf("expected version %s header in write_file output, got:\n%s", wantWriteVer, wOK.Text)
 	}
 	got, err := os.ReadFile(filepath.Join(root, "newdir", "hello.txt"))
-	if err != nil || string(got) != "hello\nworld\n" {
+	if err != nil || string(got) != writtenContent {
 		t.Fatalf("unexpected written file: %q, %v", string(got), err)
+	}
+
+	// Immediate edit_file using version returned by write_file succeeds.
+	editAfterWrite := reg.Exec(ctx, makeCall("7b", "edit_file", tool.Args{
+		"path":    "newdir/hello.txt",
+		"version": wantWriteVer,
+		"old":     "world",
+		"new":     "e-agent",
+	}), func(string) bool { return true })
+	if strings.HasPrefix(editAfterWrite.Text, "error:") || !strings.HasPrefix(editAfterWrite.Text, "version ") {
+		t.Fatalf("edit_file after write_file failed:\n%s", editAfterWrite.Text)
 	}
 
 	// list_files: default, filtered, max_depth, and invalid max_depth.

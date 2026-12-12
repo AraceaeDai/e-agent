@@ -426,3 +426,183 @@ func TestRun(t *testing.T) {
 		t.Fatal("expected timeout error for slow command")
 	}
 }
+
+func TestEditNormalizedLineEndingsAndTrailingWhitespace(t *testing.T) {
+	root := t.TempDir()
+	d := Dir(root)
+
+	// 1. CRLF file edited with LF old/next preserves CRLF.
+	crlfOrig := "package main\r\n\r\nfunc greet() string {\r\n\treturn \"hi\"\r\n}\r\n"
+	mustWriteFile(t, root, "crlf.go", crlfOrig)
+	ver := workspace.Version(crlfOrig)
+
+	preview, err := d.Edit("crlf.go", ver, "func greet() string {\n\treturn \"hi\"\n}", "func greet() string {\n\treturn \"hello\"\n}", false)
+	if err != nil {
+		t.Fatalf("CRLF preview edit failed: %v", err)
+	}
+	applied, err := d.Edit("crlf.go", ver, "func greet() string {\n\treturn \"hi\"\n}", "func greet() string {\n\treturn \"hello\"\n}", true)
+	if err != nil {
+		t.Fatalf("CRLF apply edit failed: %v", err)
+	}
+	if applied != preview {
+		t.Fatalf("applied diff != preview:\npreview:\n%s\napplied:\n%s", preview, applied)
+	}
+	gotCRLF, err := d.Read("crlf.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCRLF := "package main\r\n\r\nfunc greet() string {\r\n\treturn \"hello\"\r\n}\r\n"
+	if gotCRLF != wantCRLF {
+		t.Fatalf("CRLF file line endings not preserved:\ngot:  %q\nwant: %q", gotCRLF, wantCRLF)
+	}
+
+	// 2. LF file edited with CRLF old/next preserves LF.
+	lfOrig := "alpha\nbeta\ngamma\n"
+	mustWriteFile(t, root, "lf.txt", lfOrig)
+	if _, err := d.Edit("lf.txt", workspace.Version(lfOrig), "alpha\r\nbeta", "ALPHA\r\nBETA", true); err != nil {
+		t.Fatalf("LF edit with CRLF input failed: %v", err)
+	}
+	gotLF, err := d.Read("lf.txt")
+	if err != nil || gotLF != "ALPHA\nBETA\ngamma\n" {
+		t.Fatalf("unexpected LF edit result: %q, %v", gotLF, err)
+	}
+
+	// 3. Trailing horizontal whitespace fallback on LF file.
+	wsOrig := "func calc() int {   \n\tx := 1\t \n\treturn x   \n}\n"
+	mustWriteFile(t, root, "ws.go", wsOrig)
+	wsVer := workspace.Version(wsOrig)
+	wsPreview, err := d.Edit("ws.go", wsVer, "\tx := 1\n\treturn x", "\tx := 42\n\treturn x", false)
+	if err != nil {
+		t.Fatalf("trailing-whitespace preview failed: %v", err)
+	}
+	wsApplied, err := d.Edit("ws.go", wsVer, "\tx := 1\n\treturn x", "\tx := 42\n\treturn x", true)
+	if err != nil {
+		t.Fatalf("trailing-whitespace apply failed: %v", err)
+	}
+	if wsApplied != wsPreview {
+		t.Fatalf("trailing-whitespace applied != preview")
+	}
+	gotWS, err := d.Read("ws.go")
+	if err != nil || gotWS != "func calc() int {   \n\tx := 42\n\treturn x\n}\n" {
+		t.Fatalf("unexpected trailing-whitespace result: %q, %v", gotWS, err)
+	}
+
+	// 4. Trailing horizontal whitespace fallback preserves absence of final newline.
+	noNL := "first   \nsecond   "
+	mustWriteFile(t, root, "nonl.txt", noNL)
+	if _, err := d.Edit("nonl.txt", workspace.Version(noNL), "first\nsecond", "FIRST\nSECOND", true); err != nil {
+		t.Fatalf("no-final-newline edit failed: %v", err)
+	}
+	gotNoNL, err := d.Read("nonl.txt")
+	if err != nil || gotNoNL != "first\nSECOND" && gotNoNL != "FIRST\nSECOND" {
+		t.Fatalf("expected no final newline preserved, got %q (%v)", gotNoNL, err)
+	}
+	if gotNoNL != "FIRST\nSECOND" {
+		t.Fatalf("expected %q, got %q", "FIRST\nSECOND", gotNoNL)
+	}
+}
+
+func TestEditSpecificConflictMessages(t *testing.T) {
+	root := t.TempDir()
+	d := Dir(root)
+
+	content := "one\ntwo\ntwo\nhdr   \nthree   \nhdr\t\nthree\t\n"
+	mustWriteFile(t, root, "conflict.txt", content)
+	curVer := workspace.Version(content)
+
+	// Stale version reports current hash and reread.
+	_, err := d.Edit("conflict.txt", "stalehash", "one", "ONE", false)
+	if err == nil || !strings.Contains(err.Error(), "version conflict (current "+curVer+")") || !strings.Contains(err.Error(), "reread") {
+		t.Fatalf("expected version conflict with current hash %s, got: %v", curVer, err)
+	}
+
+	// Empty old text.
+	_, err = d.Edit("conflict.txt", curVer, "", "ONE", false)
+	if err == nil || err.Error() != "empty old text, reread" {
+		t.Fatalf("expected empty old text error, got: %v", err)
+	}
+
+	// Multiple exact matches.
+	_, err = d.Edit("conflict.txt", curVer, "two", "TWO", false)
+	if err == nil || err.Error() != "multiple matches (2) conflict, reread" {
+		t.Fatalf("expected multiple matches (2) error, got: %v", err)
+	}
+
+	// Multiple normalized CRLF matches.
+	crlfDup := "a\r\nb\r\na\r\nb\r\n"
+	mustWriteFile(t, root, "crlf_dup.txt", crlfDup)
+	_, err = d.Edit("crlf_dup.txt", workspace.Version(crlfDup), "a\nb", "A\nB", false)
+	if err == nil || err.Error() != "multiple matches (2) conflict, reread" {
+		t.Fatalf("expected normalized multiple matches (2) error, got: %v", err)
+	}
+
+	// Multiple fuzzy trailing-whitespace matches.
+	_, err = d.Edit("conflict.txt", curVer, "hdr\nthree\n", "HDR\nTHREE\n", false)
+	if err == nil || err.Error() != "multiple fuzzy matches conflict, reread" {
+		t.Fatalf("expected multiple fuzzy matches error, got: %v", err)
+	}
+
+	// No match at all.
+	_, err = d.Edit("conflict.txt", curVer, "nonexistent", "NEW", false)
+	if err == nil || err.Error() != "no match conflict, reread" {
+		t.Fatalf("expected no match error, got: %v", err)
+	}
+}
+
+func TestRunWithOptionsWorkdirAndTimeout(t *testing.T) {
+	root := t.TempDir()
+	mustWriteFile(t, root, "sub/nested/hello.txt", "nested-ok\n")
+	mustWriteFile(t, root, "plain.txt", "file\n")
+	d := Dir(root)
+	ctx := context.Background()
+
+	var readCmd, slowCmd []string
+	if runtime.GOOS == "windows" {
+		readCmd = []string{"cmd", "/c", "type hello.txt"}
+		slowCmd = []string{"powershell", "-NoProfile", "-Command", "Start-Sleep -Seconds 5"}
+	} else {
+		readCmd = []string{"cat", "hello.txt"}
+		slowCmd = []string{"sh", "-c", "sleep 5"}
+	}
+
+	var streamed strings.Builder
+	out, err := d.RunWithOptions(ctx, readCmd, workspace.CommandOptions{Workdir: "sub/nested"}, func(_ string, text string) {
+		streamed.WriteString(text)
+	})
+	if err != nil {
+		t.Fatalf("RunWithOptions in subdir failed: %v", err)
+	}
+	var res struct {
+		Exit   int    `json:"exit"`
+		Stdout string `json:"stdout"`
+	}
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("unmarshal %q: %v", out, err)
+	}
+	if res.Exit != 0 || !strings.Contains(res.Stdout, "nested-ok") || !strings.Contains(streamed.String(), "nested-ok") {
+		t.Fatalf("unexpected subdir output: res=%+v streamed=%q", res, streamed.String())
+	}
+
+	// Escaping, missing, and non-directory workdirs must fail.
+	for _, bad := range []string{"../outside", "../../etc", "missing_dir", "plain.txt"} {
+		if _, err := d.RunWithOptions(ctx, readCmd, workspace.CommandOptions{Workdir: bad}, nil); err == nil {
+			t.Errorf("expected error for workdir %q, got nil", bad)
+		}
+	}
+
+	// Symlink escaping workspace root must be rejected by os.OpenRoot.
+	if runtime.GOOS != "windows" {
+		outside := t.TempDir()
+		linkPath := filepath.Join(root, "escape_link")
+		if err := os.Symlink(outside, linkPath); err == nil {
+			if _, err := d.RunWithOptions(ctx, readCmd, workspace.CommandOptions{Workdir: "escape_link"}, nil); err == nil {
+				t.Fatal("expected error for symlink escaping workspace root")
+			}
+		}
+	}
+
+	// Custom timeout option terminates slow commands.
+	if _, err := d.RunWithOptions(ctx, slowCmd, workspace.CommandOptions{Timeout: 100 * time.Millisecond}, nil); err == nil {
+		t.Fatal("expected timeout error from RunWithOptions")
+	}
+}
