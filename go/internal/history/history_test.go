@@ -324,3 +324,153 @@ func TestCompactSingleTurnFallback(t *testing.T) {
 		}
 	})
 }
+
+func TestPruneOlderTools(t *testing.T) {
+	t.Run("keeps_recent_N_tools_unfolded_and_subsequent_call_is_noop", func(t *testing.T) {
+		big1 := strings.Repeat("one-", 250)   // 1000 bytes
+		big2 := strings.Repeat("two-", 250)   // 1000 bytes
+		big3 := strings.Repeat("three-", 200) // 1000 bytes
+		big4 := strings.Repeat("four-", 250)  // 1000 bytes
+		s := &session.Session{
+			History: []model.Message{
+				{Role: "user", Text: "start"},
+				{Role: "assistant", Calls: []model.Call{{ID: "c1"}}},
+				{Role: "tool", ID: "c1", Text: big1},
+				{Role: "assistant", Calls: []model.Call{{ID: "c2"}}},
+				{Role: "tool", ID: "c2", Text: big2},
+				{Role: "assistant", Calls: []model.Call{{ID: "c3"}}},
+				{Role: "tool", ID: "c3", Text: big3},
+				{Role: "assistant", Calls: []model.Call{{ID: "c4"}}},
+				{Role: "tool", ID: "c4", Text: big4},
+			},
+		}
+
+		saved := 0
+		pruned, err := PruneOlderTools(s, 2, func() error { saved++; return nil })
+		if err != nil || !pruned {
+			t.Fatalf("PruneOlderTools = (%v, %v), want (true, nil)", pruned, err)
+		}
+		if saved != 1 {
+			t.Fatalf("saved = %d, want 1", saved)
+		}
+		if !strings.HasPrefix(s.Folded["c1"], "[folded tool output: 1000 bytes] ") {
+			t.Fatalf("expected c1 folded, got %q", s.Folded["c1"])
+		}
+		if !strings.HasPrefix(s.Folded["c2"], "[folded tool output: 1000 bytes] ") {
+			t.Fatalf("expected c2 folded, got %q", s.Folded["c2"])
+		}
+		if _, ok := s.Folded["c3"]; ok {
+			t.Fatal("expected recent tool c3 to stay unfolded")
+		}
+		if _, ok := s.Folded["c4"]; ok {
+			t.Fatal("expected recent tool c4 to stay unfolded")
+		}
+		// Underlying history must remain untouched.
+		if s.History[2].Text != big1 || s.History[4].Text != big2 || s.History[6].Text != big3 || s.History[8].Text != big4 {
+			t.Fatal("PruneOlderTools mutated s.History")
+		}
+		v := View(s, s.History)
+		if v[6].Text != big3 || v[8].Text != big4 {
+			t.Fatal("expected View to preserve full recent tool outputs c3 and c4")
+		}
+
+		// Calling again with same keepRecent is a no-op and must not call save.
+		pruned2, err := PruneOlderTools(s, 2, func() error { saved++; return nil })
+		if err != nil || pruned2 || saved != 1 {
+			t.Fatalf("second PruneOlderTools = (%v, %v), saved=%d; want (false, nil), saved=1", pruned2, err, saved)
+		}
+	})
+
+	t.Run("negative_keepRecent_clamps_to_zero_and_respects_cut", func(t *testing.T) {
+		s := &session.Session{
+			Cut:     3,
+			Summary: "turn 1 summary",
+			History: []model.Message{
+				{Role: "user", Text: "turn 1"},
+				{Role: "assistant", Calls: []model.Call{{ID: "before_cut"}}},
+				{Role: "tool", ID: "before_cut", Text: strings.Repeat("old-", 300)},
+				{Role: "user", Text: "turn 2"},
+				{Role: "assistant", Calls: []model.Call{{ID: "after_cut"}}},
+				{Role: "tool", ID: "after_cut", Text: strings.Repeat("new-", 300)},
+			},
+		}
+		pruned, err := PruneOlderTools(s, -5, nil)
+		if err != nil || !pruned {
+			t.Fatalf("PruneOlderTools = (%v, %v), want (true, nil)", pruned, err)
+		}
+		if _, ok := s.Folded["before_cut"]; ok {
+			t.Fatal("should not fold tools before Cut")
+		}
+		if !strings.HasPrefix(s.Folded["after_cut"], "[folded tool output: 1200 bytes] ") {
+			t.Fatalf("expected after_cut folded, got %q", s.Folded["after_cut"])
+		}
+	})
+
+	t.Run("noop_when_nothing_eligible_to_prune", func(t *testing.T) {
+		big := strings.Repeat("x", 1000)
+		cases := []struct {
+			name       string
+			s          *session.Session
+			keepRecent int
+		}{
+			{name: "nil_session", s: nil, keepRecent: 1},
+			{name: "empty_history", s: &session.Session{}, keepRecent: 0},
+			{name: "negative_cut", s: &session.Session{Cut: -1, History: []model.Message{{Role: "tool", ID: "c1", Text: big}}}, keepRecent: 0},
+			{name: "cut_at_end", s: &session.Session{Cut: 1, History: []model.Message{{Role: "tool", ID: "c1", Text: big}}}, keepRecent: 0},
+			{
+				name: "tools_within_keepRecent",
+				s: &session.Session{
+					History: []model.Message{
+						{Role: "tool", ID: "c1", Text: big},
+						{Role: "tool", ID: "c2", Text: big},
+					},
+				},
+				keepRecent: 2,
+			},
+			{
+				name: "older_tool_small_while_recent_tool_large",
+				s: &session.Session{
+					History: []model.Message{
+						{Role: "tool", ID: "small_old", Text: "short output"},
+						{Role: "tool", ID: "big_recent", Text: big},
+					},
+				},
+				keepRecent: 1,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				called := false
+				pruned, err := PruneOlderTools(tc.s, tc.keepRecent, func() error { called = true; return nil })
+				if err != nil || pruned || called {
+					t.Fatalf("got pruned=%v err=%v saveCalled=%v, want false, nil, false", pruned, err, called)
+				}
+			})
+		}
+	})
+
+	t.Run("save_error_rolls_back_without_mutating_original_map", func(t *testing.T) {
+		orig := map[string]string{"existing": "[folded existing]"}
+		s := &session.Session{
+			Folded: orig,
+			History: []model.Message{
+				{Role: "user", Text: "run"},
+				{Role: "assistant", Calls: []model.Call{{ID: "old1"}}},
+				{Role: "tool", ID: "old1", Text: strings.Repeat("a", 900)},
+				{Role: "assistant", Calls: []model.Call{{ID: "recent1"}}},
+				{Role: "tool", ID: "recent1", Text: strings.Repeat("b", 900)},
+			},
+		}
+		wantErr := errors.New("io failure")
+		pruned, err := PruneOlderTools(s, 1, func() error { return wantErr })
+		if !errors.Is(err, wantErr) || pruned {
+			t.Fatalf("got (%v, %v), want (false, %v)", pruned, err, wantErr)
+		}
+		if len(s.Folded) != 1 || s.Folded["existing"] != "[folded existing]" {
+			t.Fatalf("s.Folded not rolled back cleanly: %v", s.Folded)
+		}
+		if _, mutated := orig["old1"]; mutated {
+			t.Fatal("original Folded map was mutated in place")
+		}
+	})
+}
