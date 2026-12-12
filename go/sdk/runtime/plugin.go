@@ -2,10 +2,13 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 
 	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
 	"github.com/AraceaeDai/e-agent/go/sdk/event"
 	"github.com/AraceaeDai/e-agent/go/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/policy"
 	"github.com/AraceaeDai/e-agent/go/sdk/tool"
 )
 
@@ -35,7 +38,57 @@ func (a *Agent) execute(ctx context.Context, c model.Call) model.Message {
 	execCtx := tool.WithOutputFunc(ctx, func(chunk string) {
 		a.emit(event.Event{Kind: event.ToolOutput, CallID: c.ID, Tool: c.Fn.Name, Text: chunk})
 	})
-	m := a.Tools.ExecWithPolicy(execCtx, c, a.Policy, a.Approver, a.Approve)
+	approver := a.Approver
+	if a.loopGuard != nil {
+		a.loopMu.Lock()
+		count, triggered := a.loopGuard.Record(c.Fn.Name, c.Fn.Arguments)
+		if triggered {
+			a.emit(event.Event{
+				Kind:   event.Warning,
+				CallID: c.ID,
+				Tool:   c.Fn.Name,
+				Text:   fmt.Sprintf("repeated identical tool call (%dx): %s", count, c.Fn.Name),
+			})
+			var parsedArgs map[string]any
+			if err := json.Unmarshal([]byte(c.Fn.Arguments), &parsedArgs); err != nil || parsedArgs == nil {
+				parsedArgs = map[string]any{}
+			}
+			loopReq := policy.Request{
+				Tool:    c.Fn.Name,
+				Source:  a.Tools[c.Fn.Name].Source,
+				Args:    parsedArgs,
+				Preview: fmt.Sprintf("[repeated identical call] 检测到连续 %d 次完全相同的工具调用:\n%s %s", count, c.Fn.Name, c.Fn.Arguments),
+				Detail:  fmt.Sprintf("repeated identical tool call (%dx): %s %s", count, c.Fn.Name, c.Fn.Arguments),
+			}
+			if a.Approver == nil || (a.Policy != nil && a.Policy.Evaluate(loopReq) == policy.RuleDeny) {
+				a.loopMu.Unlock()
+				return model.Message{
+					Role: "tool",
+					ID:   c.ID,
+					Text: fmt.Sprintf("error: repeated identical tool call (%dx) blocked; inspect previous results or adjust arguments", count),
+				}
+			}
+			dec, err := a.Approver(execCtx, loopReq)
+			if err != nil {
+				a.loopMu.Unlock()
+				return model.Message{Role: "tool", ID: c.ID, Text: "error: " + err.Error()}
+			}
+			if dec != policy.AllowOnce && dec != policy.AllowSession {
+				a.loopMu.Unlock()
+				return model.Message{
+					Role: "tool",
+					ID:   c.ID,
+					Text: fmt.Sprintf("error: repeated identical tool call (%dx) blocked; inspect previous results or adjust arguments", count),
+				}
+			}
+			a.loopGuard.Reset()
+			approver = func(context.Context, policy.Request) (policy.Decision, error) {
+				return dec, nil
+			}
+		}
+		a.loopMu.Unlock()
+	}
+	m := a.Tools.ExecWithPolicy(execCtx, c, a.Policy, approver, a.Approve)
 	for _, p := range a.plugins {
 		if p.After != nil {
 			if e := p.After(m); e != nil {

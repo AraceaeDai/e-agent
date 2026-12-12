@@ -1,6 +1,8 @@
 package runtime
 
 import (
+	"sync"
+
 	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
 	"github.com/AraceaeDai/e-agent/go/sdk/event"
 	"github.com/AraceaeDai/e-agent/go/sdk/model"
@@ -14,6 +16,8 @@ import (
 // Do not copy an Agent after first use.
 type Agent struct {
 	control controlState
+	emitMu  sync.Mutex
+	loopMu  sync.Mutex
 	usage   model.Usage
 	// Stream, when set, takes precedence over Model.
 	Stream model.Stream
@@ -21,8 +25,10 @@ type Agent struct {
 	OnEvent         func(event.Event)
 	runID           string
 	sequence        int
+	loopGuard       *policy.LoopDetector
 	plugins         plugin.Set
 	Window, Reserve int
+	MaxRepeatCalls  int
 	Model           model.Model
 	session.Session
 	Dir      string
@@ -39,5 +45,13 @@ func New(root string, m model.Model, r tool.Registry) *Agent {
 	if r == nil {
 		r = tool.Registry{}
 	}
-	return &Agent{Root: root, Model: m, Tools: r, Window: 32768, Reserve: 2048, Limit: 20}
+	return &Agent{
+		Root:           root,
+		Model:          m,
+		Tools:          r,
+		Window:         32768,
+		Reserve:        2048,
+		Limit:          20,
+		MaxRepeatCalls: 3,
+	}
 }

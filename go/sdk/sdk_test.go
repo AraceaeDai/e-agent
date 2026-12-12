@@ -3,10 +3,13 @@ package sdk_test
 import (
 	"context"
 	"errors"
-	"github.com/AraceaeDai/e-agent/go/sdk"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/AraceaeDai/e-agent/go/sdk"
+	"github.com/AraceaeDai/e-agent/go/sdk/policy"
 )
 
 func TestSDKRunAndResume(t *testing.T) {
@@ -144,5 +147,64 @@ func installLookup(t *testing.T, a *sdk.Agent) {
 	err := a.Tools.Add("lookup", sdk.Tool{Schema: sdk.Args{"type": "object", "properties": sdk.Args{"query": sdk.Args{"type": "string"}}}, Run: func(context.Context, sdk.Args) (string, error) { return "found", nil }})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSDKReadSkillDefaultWindowAndPlanModeRules(t *testing.T) {
+	root := t.TempDir()
+	skillDir := filepath.Join(root, ".agents", "skills", "triage")
+	if err := os.MkdirAll(skillDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	skillContent := "---\nname: triage\ndescription: diagnose issues\n---\nStep 1: reproduce the failure."
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(skillContent), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	a := sdk.NewAt(root)
+	spec, ok := a.Tools["read_skill"]
+	if !ok || spec.Risk {
+		t.Fatalf("expected read_skill registered with Risk=false, got ok=%v spec=%+v", ok, spec)
+	}
+
+	var toolOut string
+	a.Model = func(_ context.Context, q sdk.Request) (sdk.Message, error) {
+		last := q.Messages[len(q.Messages)-1]
+		if last.Role == "user" {
+			return sdk.Message{
+				Role:  "assistant",
+				Calls: []sdk.Call{{ID: "sk1", Fn: sdk.Function{Name: "read_skill", Arguments: `{"name":"triage"}`}}},
+			}, nil
+		}
+		toolOut = last.Text
+		return sdk.Message{Role: "assistant", Text: "loaded"}, nil
+	}
+	res, err := a.Run(context.Background(), "load triage skill")
+	if err != nil || res.Text != "loaded" {
+		t.Fatalf("Run failed: res=%+v err=%v", res, err)
+	}
+	if !strings.Contains(toolOut, "Step 1: reproduce the failure.") {
+		t.Fatalf("expected skill body in read_skill output, got %q", toolOut)
+	}
+
+	if got := sdk.DefaultWindow("gpt-5"); got != 256000 {
+		t.Fatalf("DefaultWindow(gpt-5) = %d, want 256000", got)
+	}
+	if got := sdk.DefaultWindow("claude-sonnet-4-5"); got != 200000 {
+		t.Fatalf("DefaultWindow(claude-sonnet-4-5) = %d, want 200000", got)
+	}
+	if got := sdk.DefaultWindow("unknown-model"); got != 32768 {
+		t.Fatalf("DefaultWindow(unknown-model) = %d, want 32768", got)
+	}
+
+	p := policy.NewPolicy(sdk.PlanModeRules()...)
+	if eff := p.Evaluate(sdk.ApprovalRequest{Tool: "write_file"}); eff != sdk.RuleDeny {
+		t.Fatalf("PlanModeRules write_file effect = %v, want %v", eff, sdk.RuleDeny)
+	}
+	if eff := p.Evaluate(sdk.ApprovalRequest{Tool: "edit_file"}); eff != sdk.RuleDeny {
+		t.Fatalf("PlanModeRules edit_file effect = %v, want %v", eff, sdk.RuleDeny)
+	}
+	if eff := p.Evaluate(sdk.ApprovalRequest{Tool: "run_command", Args: map[string]any{"argv": []string{"git", "status"}}}); eff != sdk.RuleAllow {
+		t.Fatalf("PlanModeRules git status effect = %v, want %v", eff, sdk.RuleAllow)
 	}
 }

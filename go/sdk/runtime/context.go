@@ -25,14 +25,21 @@ func (a *Agent) complete(ctx context.Context, rules model.Message, q []model.Mes
 	r := build()
 	if full(r) {
 		a.emit(event.Event{Kind: event.CompactRequested, Text: "local budget"})
-		for {
+		pruned, pruneErr := history.PruneOlderTools(&a.Session, 1, a.save)
+		if pruneErr != nil {
+			return model.Message{}, fmt.Errorf("%w: %v", model.ErrWindow, pruneErr)
+		}
+		stillFull := true
+		if pruned {
+			r = build()
+			stillFull = full(r)
+		}
+		for stillFull {
 			if e := a.Compact(ctx); e != nil {
 				return model.Message{}, fmt.Errorf("%w: %v", model.ErrWindow, e)
 			}
 			r = build()
-			if !full(r) {
-				break
-			}
+			stillFull = full(r)
 		}
 	}
 	started := false
@@ -45,6 +52,19 @@ func (a *Agent) complete(ctx context.Context, rules model.Message, q []model.Mes
 		return m, e
 	}
 	a.emit(event.Event{Kind: event.CompactRequested, Text: "provider limit"})
+	pruned, pruneErr := history.PruneOlderTools(&a.Session, 1, a.save)
+	if pruneErr != nil {
+		return model.Message{}, fmt.Errorf("%w: %v", model.ErrWindow, pruneErr)
+	}
+	if pruned {
+		r = build()
+		if !full(r) {
+			m, e = a.request(ctx, r, display)
+			if started || !errors.Is(e, model.ErrWindow) {
+				return m, e
+			}
+		}
+	}
 	if e = a.Compact(ctx); e != nil {
 		return model.Message{}, fmt.Errorf("%w: %v", model.ErrWindow, e)
 	}
@@ -77,6 +97,8 @@ func (a *Agent) request(ctx context.Context, r model.Request, emit func(model.De
 		a.usage.InputTokens += u.InputTokens
 		a.usage.OutputTokens += u.OutputTokens
 		a.usage.TotalTokens += u.TotalTokens
+		a.usage.CachedTokens += u.CachedTokens
+		a.usage.ReasoningTokens += u.ReasoningTokens
 		a.emit(event.Event{Kind: event.UsageReported, Usage: *u})
 	}
 	return m, err

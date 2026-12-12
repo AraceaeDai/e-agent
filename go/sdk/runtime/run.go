@@ -9,6 +9,7 @@ import (
 	"github.com/AraceaeDai/e-agent/go/sdk/core"
 	"github.com/AraceaeDai/e-agent/go/sdk/event"
 	"github.com/AraceaeDai/e-agent/go/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/policy"
 )
 
 var ErrStepLimit = core.ErrStepLimit
@@ -33,12 +34,25 @@ func (a *Agent) Run(ctx context.Context, input string) (Result, error) {
 	}
 	defer a.control.end()
 	a.usage = model.Usage{}
-	a.runID = rand.Text()
-	a.sequence = 0
-	defer func() { a.runID = "" }()
+	runID := rand.Text()
 	if a.ID == "" {
 		a.ID = rand.Text()
 	}
+	a.emitMu.Lock()
+	a.runID = runID
+	a.sequence = 0
+	a.emitMu.Unlock()
+	defer func() {
+		a.emitMu.Lock()
+		a.runID = ""
+		a.emitMu.Unlock()
+	}()
+	if a.MaxRepeatCalls > 0 {
+		a.loopGuard = policy.NewLoopDetector(a.MaxRepeatCalls)
+	} else {
+		a.loopGuard = nil
+	}
+	defer func() { a.loopGuard = nil }()
 	a.emit(event.Event{Kind: event.RunStarted})
 	text, err := a.loop(ctx, input)
 	a.control.closeInput()
@@ -47,7 +61,7 @@ func (a *Agent) Run(ctx context.Context, input string) (Result, error) {
 	}
 	r := Result{
 		Usage: a.usage,
-		RunID: a.runID, SessionID: a.ID, Text: text,
+		RunID: runID, SessionID: a.ID, Text: text,
 		Edited: a.Edited, LastCommand: a.LastCommand,
 	}
 	if a.LastExit != nil {

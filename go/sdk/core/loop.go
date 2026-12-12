@@ -4,6 +4,7 @@ package core
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"github.com/AraceaeDai/e-agent/go/sdk/model"
 )
@@ -18,6 +19,9 @@ type Loop struct {
 	Complete func(context.Context, []model.Message) (model.Message, error)
 	// Execute is required only for tool calls. The loop assigns result roles and IDs.
 	Execute func(context.Context, model.Call) model.Message
+	// CanParallel reports whether a call may execute concurrently with adjacent
+	// parallelizable calls in the same batch.
+	CanParallel func(model.Call) bool
 	// BeforeTool may reject execution, for example if a checkpoint fails.
 	BeforeTool func([]model.Message, model.Call) error
 	// AfterTool sees each paired result, including skipped calls (started=false).
@@ -83,7 +87,61 @@ func (l Loop) Run(ctx context.Context, history []model.Message, input string) ([
 // running any more tools. This keeps the history usable on the next request.
 func (l Loop) batch(ctx context.Context, h []model.Message, calls []model.Call) ([]model.Message, error) {
 	var stop error
-	for _, c := range calls {
+	for i := 0; i < len(calls); {
+		if stop == nil && l.Execute != nil && l.CanParallel != nil && l.CanParallel(calls[i]) {
+			j := i + 1
+			for j < len(calls) && l.CanParallel(calls[j]) {
+				j++
+			}
+			if j-i >= 2 {
+				approvedEnd := i
+				for k := i; k < j; k++ {
+					if err := ctx.Err(); err != nil {
+						stop = err
+						break
+					}
+					if l.BeforeTool != nil {
+						if err := l.BeforeTool(h, calls[k]); err != nil {
+							stop = err
+							break
+						}
+					}
+					if err := ctx.Err(); err != nil {
+						stop = err
+						break
+					}
+					approvedEnd = k + 1
+				}
+				if count := approvedEnd - i; count > 0 {
+					results := make([]model.Message, count)
+					var wg sync.WaitGroup
+					wg.Add(count)
+					for m := i; m < approvedEnd; m++ {
+						idx := m - i
+						call := calls[m]
+						go func() {
+							defer wg.Done()
+							results[idx] = l.Execute(ctx, call)
+						}()
+					}
+					wg.Wait()
+					for m := i; m < approvedEnd; m++ {
+						res := results[m-i]
+						res.Role, res.ID, res.Calls = "tool", calls[m].ID, nil
+						h = append(h, res)
+						if l.AfterTool != nil {
+							if err := l.AfterTool(h, calls[m], true); stop == nil && err != nil {
+								stop = err
+							}
+						}
+					}
+					i = approvedEnd
+					continue
+				}
+			}
+		}
+
+		c := calls[i]
 		if stop == nil {
 			stop = ctx.Err()
 		}
@@ -110,6 +168,7 @@ func (l Loop) batch(ctx context.Context, h []model.Message, calls []model.Call) 
 				stop = err
 			}
 		}
+		i++
 	}
 	if stop != nil {
 		return h, stop

@@ -13,6 +13,8 @@ func (a *Agent) emit(e event.Event) {
 	if e.Timestamp.IsZero() {
 		e.Timestamp = time.Now().UTC()
 	}
+	a.emitMu.Lock()
+	defer a.emitMu.Unlock()
 	e.RunID = a.runID
 	e.SessionID = a.ID
 	if a.runID != "" {

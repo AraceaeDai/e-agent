@@ -14,6 +14,13 @@ func (a *Agent) loop(ctx context.Context, input string) (string, error) {
 		Limit:    a.Limit,
 		Complete: func(ctx context.Context, h []model.Message) (model.Message, error) { return a.complete(ctx, rules, h) },
 		Execute:  a.execute,
+		CanParallel: func(c model.Call) bool {
+			if len(a.plugins) != 0 {
+				return false
+			}
+			t, ok := a.Tools[c.Fn.Name]
+			return ok && !t.Risk
+		},
 		BeforeTool: func(h []model.Message, c model.Call) error {
 			a.History = h
 			a.emit(event.Event{Kind: event.ToolRequested, CallID: c.ID, Tool: c.Fn.Name, Arguments: c.Fn.Arguments})

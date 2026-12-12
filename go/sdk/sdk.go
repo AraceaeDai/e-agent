@@ -87,6 +87,7 @@ func NewAt(d string) *Agent { return NewWith(d, openai.Online, local.Dir(d)) }
 func NewWith(root string, m Model, ws workspace.Workspace) *Agent {
 	r := Registry{}
 	RegisterWorkspace(r, ws)
+	skill.RegisterTool(r, root)
 	return rt.New(root, m, r)
 }
 
@@ -94,3 +95,9 @@ func RegisterWorkspace(r Registry, ws workspace.Workspace) {
 	file.Register(r, ws)
 	shell.Register(r, ws)
 }
+
+// DefaultWindow returns a default context window size (in tokens) for a model name.
+func DefaultWindow(modelName string) int { return model.DefaultWindow(modelName) }
+
+// PlanModeRules returns policy rules suitable for read-only exploration and planning mode.
+func PlanModeRules() []PolicyRule { return policy.PlanModeRules() }
