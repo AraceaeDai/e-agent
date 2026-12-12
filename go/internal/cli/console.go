@@ -48,10 +48,24 @@ func (i *input) consumed(l line, out io.Writer) {
 }
 
 func console(a *sdk.Agent, in io.Reader, out io.Writer, interactive bool) {
+	consoleWithConfig(a, in, out, interactive, nil)
+}
+
+func consoleWithConfig(a *sdk.Agent, in io.Reader, out io.Writer, interactive bool, cfg *runtimeConfig) {
 	prevPolicy := a.Policy
-	if a.Policy == nil {
+	ownsPolicy := a.Policy == nil
+	if ownsPolicy {
 		a.Policy = policy.NewPolicy()
 		defer func() { a.Policy = prevPolicy }()
+	}
+	if cfg == nil {
+		cfg = &runtimeConfig{
+			buildPolicy: a.Policy,
+			modelName:   strings.TrimSpace(os.Getenv("OPENAI_MODEL")),
+			useStream:   a.Stream != nil,
+		}
+	} else if cfg.buildPolicy == nil {
+		cfg.buildPolicy = policy.NewPolicy()
 	}
 	lines := &input{reader: bufio.NewReader(in)}
 	sig := make(chan os.Signal, 1)
@@ -74,13 +88,23 @@ func console(a *sdk.Agent, in io.Reader, out io.Writer, interactive bool) {
 			return
 		case s == "/help":
 			fmt.Fprintln(out, plugin.Builtins)
-			for n := range a.Commands() {
+			cmds := a.Commands()
+			for n := range cmds {
 				fmt.Fprintln(out, n)
+			}
+			for _, tmpl := range plugin.LoadCommandTemplates(a.Root, nil) {
+				if cmds[tmpl.Name] == nil {
+					fmt.Fprintln(out, tmpl.Name)
+				}
 			}
 		case s == "/compact":
 			runCompact(a, out)
 		case strings.HasPrefix(s, "/"):
-			fmt.Fprintln(out, local(a, s))
+			if expanded, ok := expandTemplateCommand(a, s); ok {
+				runTurn(a, expanded, lines, out, interactive, sig)
+			} else {
+				fmt.Fprintln(out, localWithConfig(a, cfg, s))
+			}
 		default:
 			runTurn(a, s, lines, out, interactive, sig)
 		}

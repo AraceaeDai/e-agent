@@ -2,7 +2,14 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +17,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
 	"github.com/AraceaeDai/e-agent/go/sdk"
+	sdkmodel "github.com/AraceaeDai/e-agent/go/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/policy"
 	"github.com/AraceaeDai/e-agent/go/sdk/session"
 	"github.com/AraceaeDai/e-agent/go/sdk/tool"
 	"github.com/charmbracelet/x/ansi"
@@ -538,5 +547,298 @@ func TestScrollBusyQueueAndFinishStates(t *testing.T) {
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if m.offset != 0 {
 		t.Fatalf("expected esc to reset scroll offset, got %d", m.offset)
+	}
+}
+
+func TestPlanBuildModeToggleShiftTabAndCommands(t *testing.T) {
+	a := sdk.NewAt(t.TempDir())
+	roBuild := policy.NewPolicy(policy.ReadOnlyCommandsRule())
+	m := newModelWithOptions(a, nil, Options{Plan: true, BuildPolicy: roBuild})
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+
+	// Starts in Plan mode from Options{Plan: true}
+	if !m.planMode {
+		t.Fatal("expected initial planMode=true")
+	}
+	if !strings.Contains(ansi.Strip(m.View().Content), "[Plan 只读]") {
+		t.Fatalf("expected [Plan 只读] badge in View:\n%s", ansi.Strip(m.View().Content))
+	}
+	if a.Policy.Evaluate(policy.Request{Tool: "write_file"}) != policy.RuleDeny {
+		t.Fatal("expected write_file to be denied in plan mode")
+	}
+	if a.Policy.Evaluate(policy.Request{Tool: "edit_file"}) != policy.RuleDeny {
+		t.Fatal("expected edit_file to be denied in plan mode")
+	}
+	if a.Policy.Evaluate(policy.Request{Tool: "run_command", Args: map[string]any{"argv": []string{"rg", "foo"}}}) != policy.RuleAllow {
+		t.Fatal("expected safe rg command to be auto-allowed in plan mode")
+	}
+
+	// Shift+Tab toggles back to Build mode and restores BuildPolicy (roBuild).
+	m.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+	if m.planMode {
+		t.Fatal("expected Shift+Tab to disable planMode")
+	}
+	if strings.Contains(ansi.Strip(m.View().Content), "[Plan 只读]") {
+		t.Fatal("expected [Plan 只读] badge to disappear in build mode")
+	}
+	if a.Policy != roBuild {
+		t.Fatal("expected BuildPolicy to be restored on exiting plan mode")
+	}
+	if a.Policy.Evaluate(policy.Request{Tool: "write_file"}) != policy.RuleAsk {
+		t.Fatal("expected write_file to require approval (RuleAsk) in build mode")
+	}
+
+	// Shift+Tab toggles Plan mode back on while keeping editor draft intact.
+	m.editor.SetValue("keep draft")
+	m.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+	if !m.planMode || m.editor.Value() != "keep draft" {
+		t.Fatalf("expected planMode=true and draft preserved, plan=%v val=%q", m.planMode, m.editor.Value())
+	}
+
+	// /build and /plan slash commands also toggle cleanly.
+	m.submit("/build", false)
+	if m.planMode || a.Policy != roBuild {
+		t.Fatal("expected /build to restore build mode and policy")
+	}
+	m.submit("/plan", false)
+	if !m.planMode || a.Policy.Evaluate(policy.Request{Tool: "write_file"}) != policy.RuleDeny {
+		t.Fatal("expected /plan to re-enable plan mode")
+	}
+
+	// close() still resets a.Policy to nil because a.Policy was initially nil (m.ownsPolicy == true).
+	m.close()
+	if a.Policy != nil {
+		t.Fatal("expected m.ownsPolicy cleanup to restore nil Policy on close")
+	}
+}
+
+func TestMidSessionModelSwitchAndCustomCommandTemplates(t *testing.T) {
+	workDir := t.TempDir()
+	cmdDir := filepath.Join(workDir, ".agents", "commands")
+	if err := os.MkdirAll(cmdDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	tmpl := "---\ndescription: 安全审计\n---\n执行安全审计: $ARGUMENTS\n"
+	if err := os.WriteFile(filepath.Join(cmdDir, "audit.md"), []byte(tmpl), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotModel, gotPrompt string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var req struct {
+			Model    string `json:"model"`
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.Unmarshal(body, &req)
+		gotModel = req.Model
+		for i := len(req.Messages) - 1; i >= 0; i-- {
+			if req.Messages[i].Role == "user" {
+				gotPrompt = req.Messages[i].Content
+				break
+			}
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"审计完成\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	t.Setenv("OPENAI_BASE_URL", srv.URL)
+	t.Setenv("OPENAI_API_KEY", "test-key")
+	t.Setenv("OPENAI_MODEL", "initial-model")
+	t.Setenv("EAGENT_WINDOW", "")
+
+	a := sdk.NewAt(workDir)
+	m := newModelWithOptions(a, nil, Options{Stream: true})
+	defer m.close()
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+
+	// Verify /plan, /build, /model, and /audit appear in "/" command palette.
+	m.editor.SetValue("/")
+	opts := m.options()
+	found := map[string]string{}
+	for _, c := range opts {
+		found[c.cmd] = c.hint
+	}
+	for _, wantCmd := range []string{"/plan", "/build", "/model ", "/audit"} {
+		if _, ok := found[wantCmd]; !ok {
+			t.Fatalf("missing %q in command palette: %+v", wantCmd, opts)
+		}
+	}
+	if found["/audit"] != "安全审计" {
+		t.Fatalf("expected /audit hint '安全审计', got %q", found["/audit"])
+	}
+
+	// Switch model mid-session via /model <name>.
+	m.submit("/model gpt-5", false)
+	if m.name != "gpt-5" {
+		t.Fatalf("m.name = %q, want gpt-5", m.name)
+	}
+	if a.Window != sdkmodel.DefaultWindow("gpt-5") {
+		t.Fatalf("a.Window = %d, want %d", a.Window, sdkmodel.DefaultWindow("gpt-5"))
+	}
+	if !strings.Contains(ansi.Strip(m.View().Content), "已切换模型: gpt-5") {
+		t.Fatalf("expected model switch notice in View:\n%s", ansi.Strip(m.View().Content))
+	}
+
+	// Execute custom command template /audit with arguments.
+	cmd := m.submit("/audit internal/auth", false)
+	for m.busy && cmd != nil {
+		_, cmd = m.Update(cmd())
+	}
+	if gotModel != "gpt-5" {
+		t.Fatalf("server saw model %q, want gpt-5", gotModel)
+	}
+	if gotPrompt != "执行安全审计: internal/auth" {
+		t.Fatalf("server saw prompt %q, want expanded template", gotPrompt)
+	}
+	if !strings.Contains(ansi.Strip(m.View().Content), "审计完成") {
+		t.Fatalf("expected model reply in View:\n%s", ansi.Strip(m.View().Content))
+	}
+}
+
+func TestAtFileFuzzyAutocompleteWithoutPrematureSubmit(t *testing.T) {
+	workDir := t.TempDir()
+	for _, rel := range []string{
+		"README.md",
+		"go/sdk/sdk.go",
+		"go/internal/cli/cli.go",
+		"go/internal/tui/app.go",
+	} {
+		full := filepath.Join(workDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("package x\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var submitted string
+	a := sdk.NewAt(workDir)
+	a.Model = func(_ context.Context, q sdk.Request) (sdk.Message, error) {
+		for i := len(q.Messages) - 1; i >= 0; i-- {
+			if q.Messages[i].Role == "user" {
+				submitted = q.Messages[i].Text
+				break
+			}
+		}
+		return sdk.Message{Role: "assistant", Text: "checked"}, nil
+	}
+
+	m := newModel(a, nil)
+	defer m.close()
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+
+	// Typing "@" at the end opens file menu with files only (no directories ending with "/").
+	m.editor.SetValue("请查看 @")
+	opts := m.options()
+	if len(opts) != 4 {
+		t.Fatalf("expected 4 workspace files in @ menu, got %+v", opts)
+	}
+	for _, c := range opts {
+		if !strings.HasPrefix(c.cmd, "@") || strings.HasSuffix(c.cmd, "/") {
+			t.Fatalf("unexpected @ candidate: %+v", c)
+		}
+	}
+	if !strings.Contains(ansi.Strip(m.View().Content), "引用文件") {
+		t.Fatalf("expected @ file panel header in View:\n%s", ansi.Strip(m.View().Content))
+	}
+
+	// Esc dismisses @ menu WITHOUT losing draft text.
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+	if m.isAtMenu() {
+		t.Fatal("expected Esc to dismiss @ menu")
+	}
+	if m.editor.Value() != "请查看 @" {
+		t.Fatalf("expected Esc to preserve draft, got %q", m.editor.Value())
+	}
+
+	// Fuzzy filter "@cli" matches go/internal/cli/cli.go; Enter inserts "@go/internal/cli/cli.go " WITHOUT submitting!
+	m.editor.SetValue("请查看 @cli")
+	m.atDismissed = ""
+	opts = m.options()
+	if len(opts) == 0 || opts[0].cmd != "@go/internal/cli/cli.go" {
+		t.Fatalf("expected top fuzzy match @go/internal/cli/cli.go, got %+v", opts)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.busy {
+		t.Fatal("Enter on @file candidate must not submit prompt prematurely")
+	}
+	if got := m.editor.Value(); got != "请查看 @go/internal/cli/cli.go " {
+		t.Fatalf("after Enter completion, editor = %q, want %q", got, "请查看 @go/internal/cli/cli.go ")
+	}
+	if m.isAtMenu() {
+		t.Fatal("expected @ menu to close after inserting trailing space")
+	}
+
+	// Tab completion on a second @file token also inserts cleanly.
+	m.editor.SetValue(m.editor.Value() + "以及 @tuapp")
+	opts = m.options()
+	if len(opts) == 0 || opts[0].cmd != "@go/internal/tui/app.go" {
+		t.Fatalf("expected fuzzy subsequence match @go/internal/tui/app.go, got %+v", opts)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if m.busy {
+		t.Fatal("Tab on @file candidate must not submit prompt")
+	}
+	if got := m.editor.Value(); got != "请查看 @go/internal/cli/cli.go 以及 @go/internal/tui/app.go " {
+		t.Fatalf("after Tab completion, editor = %q", got)
+	}
+
+	// Pressing Enter now submits the completed prompt.
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	for m.busy && cmd != nil {
+		_, cmd = m.Update(cmd())
+	}
+	if submitted != "请查看 @go/internal/cli/cli.go 以及 @go/internal/tui/app.go" {
+		t.Fatalf("submitted prompt = %q", submitted)
+	}
+}
+
+func TestCachedAndReasoningFooterAndNarrowLayout(t *testing.T) {
+	a := sdk.NewAt(t.TempDir())
+	m := newModelWithOptions(a, nil, Options{Plan: true, Model: "deepseek-reasoner"})
+	defer m.close()
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+
+	m.receive(sdk.Event{Kind: sdk.BudgetEstimated, Estimate: 12800, Window: 128000})
+	m.receive(sdk.Event{Kind: sdk.UsageReported, Usage: sdk.Usage{
+		InputTokens:     200,
+		OutputTokens:    100,
+		TotalTokens:     300,
+		CachedTokens:    150,
+		ReasoningTokens: 60,
+	}})
+
+	plain := ansi.Strip(m.View().Content)
+	for _, want := range []string{"[Plan 只读]", "本轮 300 tokens (缓存 150) (思考 60)", "上下文约 10%"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("footer missing %q:\n%s", want, plain)
+		}
+	}
+
+	// Verify narrow layout bounds still hold with plan badge + cached/reasoning stats.
+	for _, size := range [][2]int{{100, 30}, {44, 16}, {24, 9}} {
+		m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		v := m.View().Content
+		lines := strings.Split(v, "\n")
+		if len(lines) != size[1] {
+			t.Fatalf("size %v line count = %d, want %d", size, len(lines), size[1])
+		}
+		for _, line := range lines {
+			if ansi.StringWidth(line) > size[0] {
+				t.Fatalf("size %v line width %d > %d: %q", size, ansi.StringWidth(line), size[0], line)
+			}
+		}
+	}
+
+	// restore() resets cached and reasoning counters.
+	m.restore()
+	if m.tokens != 0 || m.cached != 0 || m.reasoning != 0 {
+		t.Fatalf("expected restore() to reset counters, got tokens=%d cached=%d reasoning=%d", m.tokens, m.cached, m.reasoning)
 	}
 }

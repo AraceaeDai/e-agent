@@ -191,10 +191,13 @@ func (m *model) body(w, h int) []string {
 		return m.withPanel(w, h, panel)
 	}
 	opts := m.options()
+	atMenu := m.isAtMenu()
 	if len(opts) > 0 || m.sessions != nil {
 		title := "选择命令"
 		if m.sessions != nil {
 			title = "切换会话 · 输入关键词筛选"
+		} else if atMenu {
+			title = "引用文件 · Tab/Enter 插入"
 		}
 		lines := []string{violet.Bold(true).Render(title)}
 		limit := min(h, 8)
@@ -207,7 +210,11 @@ func (m *model) body(w, h int) []string {
 				prefix = "› "
 				style = cyan.Bold(true)
 			}
-			lines = append(lines, style.Render(prefix+fmt.Sprintf("%-13s", single(c.cmd)))+"   "+single(c.hint))
+			if c.hint == "" {
+				lines = append(lines, style.Render(prefix+single(c.cmd)))
+			} else {
+				lines = append(lines, style.Render(prefix+fmt.Sprintf("%-13s", single(c.cmd)))+"   "+single(c.hint))
+			}
 		}
 		return m.withPanel(w, h, lines)
 	}
@@ -235,16 +242,24 @@ func (m *model) View() tea.View {
 	}
 	header := pair(violet.Bold(true).Render("e-agent")+"   "+muted.Render(ansi.Truncate(single(m.root), max(1, w-28), "…")), status, w)
 	rule := ink("#414868").Render(strings.Repeat("─", w))
-	hint := "Enter 发送   Alt+Enter 换行   / 命令   Ctrl+O 工具   PgUp 回看"
+	hint := "Enter 发送   Alt+Enter 换行   / 命令   @ 文件   Shift+Tab 模式   Ctrl+O 工具"
 	if m.busy {
 		hint = "Enter 补充   Tab 排队   Esc 取消   Ctrl+O 工具   PgUp 回看"
 	}
-	if len(m.options()) > 0 || m.sessions != nil {
+	if m.isAtMenu() {
+		hint = "↑↓ 选择   Tab/Enter 插入   Esc 关闭列表"
+	} else if len(m.options()) > 0 || m.sessions != nil {
 		hint = "↑↓ 选择   Enter 确认   Esc 返回"
 	}
 	stats := ""
 	if m.tokens > 0 {
 		stats = fmt.Sprintf("本轮 %d tokens", m.tokens)
+		if m.cached > 0 {
+			stats += fmt.Sprintf(" (缓存 %d)", m.cached)
+		}
+		if m.reasoning > 0 {
+			stats += fmt.Sprintf(" (思考 %d)", m.reasoning)
+		}
 	}
 	if m.window > 0 {
 		stats += fmt.Sprintf("   上下文约 %d%%", 100*m.estimate/m.window)
@@ -257,7 +272,11 @@ func (m *model) View() tea.View {
 		}
 		footer = append(footer, prefix+line)
 	}
-	footer = append(footer, rule, pair(blue.Render(single(m.name)), muted.Render(stats), w), muted.Render(hint))
+	modelLabel := blue.Render(single(m.name))
+	if m.planMode {
+		modelLabel += "  " + gold.Bold(true).Render("[Plan 只读]")
+	}
+	footer = append(footer, rule, pair(modelLabel, muted.Render(stats), w), muted.Render(hint))
 	if m.notice != "" {
 		footer = append(footer, gold.Render(single(m.notice)))
 	}
@@ -283,7 +302,10 @@ func (m *model) View() tea.View {
 	} else {
 		lines = []string{header, rule}
 		body := m.body(w, h)
-		pad := h - len(body)
+		if len(body) > h {
+			body = body[:h]
+		}
+		pad := max(0, h-len(body))
 		if m.ask == nil && len(m.items) == 0 && len(m.options()) == 0 && m.sessions == nil {
 			top := pad / 2
 			lines = append(lines, make([]string, top)...)
