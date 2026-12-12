@@ -18,11 +18,12 @@ type Call struct {
 }
 
 type Message struct {
-	Usage *Usage `json:"usage,omitempty"`
-	ID    string `json:"tool_call_id,omitempty"`
-	Calls []Call `json:"tool_calls,omitempty"`
-	Role  string `json:"role"`
-	Text  string `json:"content"`
+	Usage     *Usage `json:"usage,omitempty"`
+	ID        string `json:"tool_call_id,omitempty"`
+	Calls     []Call `json:"tool_calls,omitempty"`
+	Role      string `json:"role"`
+	Text      string `json:"content"`
+	Reasoning string `json:"reasoning_content,omitempty"`
 }
 type Request struct {
 	Tools    []Args    `json:"tools,omitempty"`
@@ -35,15 +36,18 @@ var ErrWindow = errors.New("context limit reached; reduce input")
 
 // Usage contains counts reported by the provider. A nil *Usage means unknown.
 type Usage struct {
-	InputTokens  int `json:"input_tokens"`
-	OutputTokens int `json:"output_tokens"`
-	TotalTokens  int `json:"total_tokens"`
+	InputTokens     int `json:"input_tokens"`
+	OutputTokens    int `json:"output_tokens"`
+	TotalTokens     int `json:"total_tokens"`
+	CachedTokens    int `json:"cached_tokens,omitempty"`
+	ReasoningTokens int `json:"reasoning_tokens,omitempty"`
 }
 
 // Delta is provisional. Append tool fields independently for each Index.
 // A text-only delta has empty tool fields.
 type Delta struct {
 	Text      string `json:"text,omitempty"`
+	Reasoning string `json:"reasoning,omitempty"`
 	Index     int    `json:"index"`
 	CallID    string `json:"call_id,omitempty"`
 	Tool      string `json:"tool,omitempty"`

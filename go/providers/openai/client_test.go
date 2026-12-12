@@ -204,3 +204,100 @@ func TestIncludeUsageFalseAndEnv(t *testing.T) {
 		t.Fatalf("got m=%+v err=%v seenStreamOpts=%v", m, err, seenStreamOpts)
 	}
 }
+
+func TestOnlineReasoningAndCacheUsage(t *testing.T) {
+	key := "sk-secret-token"
+
+	t.Run("openai cached_tokens and reasoning_tokens with redaction", func(t *testing.T) {
+		var gotEffort string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode: %v", err)
+			}
+			gotEffort, _ = body["reasoning_effort"].(string)
+			fmt.Fprintf(w, `{
+				"choices":[{"message":{"role":"assistant","content":"answer","reasoning_content":"thought with %s"}}],
+				"usage":{
+					"prompt_tokens":100,
+					"completion_tokens":40,
+					"total_tokens":140,
+					"prompt_tokens_details":{"cached_tokens":64},
+					"prompt_cache_hit_tokens":12,
+					"completion_tokens_details":{"reasoning_tokens":25}
+				}
+			}`, key)
+		}))
+		defer srv.Close()
+
+		t.Setenv("OPENAI_API_KEY", key)
+		t.Setenv("OPENAI_MODEL", "o3-mini")
+		t.Setenv("OPENAI_BASE_URL", srv.URL)
+		t.Setenv("EAGENT_REASONING", " high ")
+		cfg := ConfigFromEnv()
+		if cfg.Reasoning != "high" {
+			t.Fatalf("expected Reasoning=high, got %q", cfg.Reasoning)
+		}
+
+		m, err := Online(context.Background(), model.Request{})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if gotEffort != "high" {
+			t.Fatalf("expected reasoning_effort=high, got %q", gotEffort)
+		}
+		if m.Reasoning != "thought with [redacted]" || strings.Contains(m.Reasoning, key) {
+			t.Fatalf("unexpected reasoning: %q", m.Reasoning)
+		}
+		if m.Usage == nil || m.Usage.CachedTokens != 64 || m.Usage.ReasoningTokens != 25 || m.Usage.TotalTokens != 140 {
+			t.Fatalf("unexpected usage: %+v", m.Usage)
+		}
+	})
+
+	t.Run("deepseek prompt_cache_hit_tokens fallback and tool call with empty content", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, `{
+				"choices":[{
+					"message":{
+						"role":"assistant",
+						"content":"",
+						"reasoning_content":"need to inspect files",
+						"tool_calls":[{"id":"call_1","type":"function","function":{"name":"ls","arguments":"{}"}}]
+					}
+				}],
+				"usage":{
+					"prompt_tokens":200,
+					"completion_tokens":50,
+					"total_tokens":250,
+					"prompt_cache_hit_tokens":128,
+					"completion_tokens_details":{"reasoning_tokens":35}
+				}
+			}`)
+		}))
+		defer srv.Close()
+
+		c := NewClient(Config{APIKey: key, Model: "deepseek-reasoner", BaseURL: srv.URL})
+		m, err := c.Online(context.Background(), model.Request{})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if m.Reasoning != "need to inspect files" || len(m.Calls) != 1 || m.Text != "" {
+			t.Fatalf("unexpected message: %+v", m)
+		}
+		if m.Usage == nil || m.Usage.CachedTokens != 128 || m.Usage.ReasoningTokens != 35 {
+			t.Fatalf("unexpected usage: %+v", m.Usage)
+		}
+	})
+
+	t.Run("reasoning only without content or tool calls rejected", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"","reasoning_content":"only thinking"}}]}`)
+		}))
+		defer srv.Close()
+
+		c := NewClient(Config{APIKey: key, Model: "deepseek-reasoner", BaseURL: srv.URL})
+		if _, err := c.Online(context.Background(), model.Request{}); err == nil {
+			t.Fatal("expected error for assistant turn with neither content nor tool calls")
+		}
+	})
+}
