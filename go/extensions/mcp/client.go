@@ -8,11 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/AraceaeDai/e-agent/go/internal/fileio"
 	"github.com/AraceaeDai/e-agent/go/internal/wirefmt"
 	"github.com/AraceaeDai/e-agent/go/sdk/tool"
 )
@@ -134,36 +137,107 @@ func discover(ctx context.Context, r tool.Registry, name string, send rpc) error
 }
 
 func Connect(registry tool.Registry, config string) (func(), error) {
+	noop := func() {}
+	servers, err := ParseConfig(config)
+	if err != nil {
+		return noop, err
+	}
+	return connectServers(registry, "", servers)
+}
+
+func ConnectProject(registry tool.Registry, root, envConfig string) (func(), error) {
+	noop := func() {}
+	servers := map[string]ServerConfig{}
+	if root != "" {
+		raw, err := fileio.Read(root, ".mcp.json")
+		if err == nil {
+			parsed, err := ParseConfig(raw)
+			if err != nil {
+				return noop, fmt.Errorf(".mcp.json: %w", err)
+			}
+			for k, v := range parsed {
+				servers[k] = v
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return noop, fmt.Errorf(".mcp.json: %w", err)
+		}
+	}
+	if strings.TrimSpace(envConfig) != "" {
+		parsed, err := ParseConfig(envConfig)
+		if err != nil {
+			return noop, err
+		}
+		for k, v := range parsed {
+			servers[k] = v
+		}
+	}
+	if len(servers) == 0 {
+		return noop, nil
+	}
+	return connectServers(registry, root, servers)
+}
+
+func connectServers(registry tool.Registry, root string, servers map[string]ServerConfig) (func(), error) {
 	var stops []func()
 	closeAll := func() {
 		for _, f := range stops {
 			f()
 		}
 	}
-	var servers map[string][]string
-	if json.Unmarshal([]byte(config), &servers) != nil {
-		return closeAll, errors.New("EAGENT_MCP expects JSON server to argv map")
+	if len(servers) == 0 {
+		return closeAll, nil
 	}
-	for name, args := range servers {
-		if len(args) == 0 {
+	names := make([]string, 0, len(servers))
+	for name := range servers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	for _, name := range names {
+		srv := servers[name]
+		if strings.TrimSpace(srv.Command) == "" {
+			closeAll()
 			return closeAll, errors.New("missing server command")
 		}
-		cmd := exec.Command(args[0], args[1:]...)
+		dir, e := resolveServerCwd(root, srv.Cwd)
+		if e != nil {
+			closeAll()
+			return closeAll, e
+		}
+		cmd := exec.Command(srv.Command, srv.Args...)
+		if dir != "" {
+			cmd.Dir = dir
+		}
+		if len(srv.Env) > 0 {
+			env := append([]string(nil), os.Environ()...)
+			keys := make([]string, 0, len(srv.Env))
+			for k := range srv.Env {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				env = append(env, k+"="+srv.Env[k])
+			}
+			cmd.Env = env
+		}
 		cmd.WaitDelay = time.Second
 		stderr := &boundedBuffer{max: stderrBufferLimit}
 		cmd.Stderr = stderr
 		in, e := cmd.StdinPipe()
 		if e != nil {
+			closeAll()
 			return closeAll, e
 		}
 		out, e := cmd.StdoutPipe()
 		if e != nil {
 			_ = in.Close()
+			closeAll()
 			return closeAll, e
 		}
 		if e = cmd.Start(); e != nil {
 			_ = in.Close()
 			_ = out.Close()
+			closeAll()
 			return closeAll, e
 		}
 		var stopOnce sync.Once
@@ -180,14 +254,14 @@ func Connect(registry tool.Registry, config string) (func(), error) {
 		send := wire(in, out, stop)
 		ctx := context.Background()
 		if e = handshake(ctx, send); e != nil {
-			stop()
+			closeAll()
 			if msg := stderr.String(); msg != "" {
 				return closeAll, fmt.Errorf("%w (stderr: %s)", e, wirefmt.ClipLimit(msg, 512))
 			}
 			return closeAll, e
 		}
 		if e = discover(ctx, registry, name, send); e != nil {
-			stop()
+			closeAll()
 			if msg := stderr.String(); msg != "" {
 				return closeAll, fmt.Errorf("%w (stderr: %s)", e, wirefmt.ClipLimit(msg, 512))
 			}

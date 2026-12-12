@@ -9,7 +9,17 @@ import (
 	"github.com/AraceaeDai/e-agent/go/sdk/tool"
 )
 
-const Builtins = "/help /exit /steer <text> /follow <text> /cancel /new /sessions /resume <id> /compact /skills /skill <name>"
+const Builtins = "/help /exit /steer <text> /follow <text> /cancel /new /sessions /resume <id> /compact /skills /skill <name> /plan /build /model <name>"
+
+func builtinCommandNames() map[string]bool {
+	names := map[string]bool{}
+	for _, n := range strings.Fields(Builtins) {
+		if strings.HasPrefix(n, "/") {
+			names[n] = true
+		}
+	}
+	return names
+}
 
 type Plugin struct {
 	Commands map[string]func() string
@@ -25,10 +35,7 @@ func Plan() Plugin {
 type Set []Plugin
 
 func (set *Set) Enable(registry *tool.Registry, p Plugin) error {
-	names := map[string]bool{}
-	for _, n := range strings.Fields(Builtins) {
-		names[n] = true
-	}
+	names := builtinCommandNames()
 	for _, old := range *set {
 		for n := range old.Commands {
 			names[n] = true

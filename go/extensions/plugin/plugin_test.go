@@ -3,6 +3,8 @@ package plugin
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -297,4 +299,124 @@ func TestEnablePreservesCommandsAndHooks(t *testing.T) {
 	if strings.Join(order, ",") != strings.Join(wantOrder, ",") {
 		t.Fatalf("hook order = %v, want %v", order, wantOrder)
 	}
+}
+
+func writeCommandFile(t *testing.T, root, filename, content string) string {
+	t.Helper()
+	dir := filepath.Join(root, ".agents", "commands")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", dir, err)
+	}
+	full := filepath.Join(dir, filename)
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		t.Fatalf("write %s: %v", full, err)
+	}
+	return full
+}
+
+func TestLoadCommandTemplatesAndExpand(t *testing.T) {
+	t.Run("missing_directory_returns_nil_without_warnings", func(t *testing.T) {
+		root := t.TempDir()
+		var warnings []string
+		got := LoadCommandTemplates(root, func(w string) { warnings = append(warnings, w) })
+		if got != nil || len(warnings) != 0 {
+			t.Fatalf("got (%v, %v), want (nil, no warnings)", got, warnings)
+		}
+		if gotEmptyRoot := LoadCommandTemplates("", func(w string) { warnings = append(warnings, w) }); gotEmptyRoot != nil || len(warnings) != 0 {
+			t.Fatalf("empty root got (%v, %v)", gotEmptyRoot, warnings)
+		}
+	})
+
+	t.Run("frontmatter_plain_markdown_sorting_and_expansion", func(t *testing.T) {
+		root := t.TempDir()
+		writeCommandFile(t, root, "zeta.md", "Run full lint check and report blockers.\n")
+		writeCommandFile(t, root, "alpha.md", "---\r\ndescription: \"Review target changes\"\r\n---\r\nInspect $ARGUMENTS for regressions.\r\n---\r\nInclude tests.\r\n")
+		writeCommandFile(t, root, "mid.md", "---\ntitle: custom\n---\nSummarize architecture.\n")
+		// Non-.md files and subdirectories must be ignored without warnings.
+		writeCommandFile(t, root, "notes.txt", "ignored")
+		if err := os.MkdirAll(filepath.Join(root, ".agents", "commands", "subdir.md"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		var warnings []string
+		got := LoadCommandTemplates(root, func(w string) { warnings = append(warnings, w) })
+		if len(warnings) != 0 {
+			t.Fatalf("unexpected warnings: %v", warnings)
+		}
+		if len(got) != 3 {
+			t.Fatalf("len(got) = %d, want 3: %+v", len(got), got)
+		}
+
+		// Sorted alphabetically: alpha.md, mid.md, zeta.md
+		if got[0].Name != "/alpha" || got[0].Description != "Review target changes" {
+			t.Fatalf("got[0] = %+v", got[0])
+		}
+		if got[0].Path != filepath.Join(".agents", "commands", "alpha.md") {
+			t.Fatalf("got[0].Path = %q", got[0].Path)
+		}
+		if got[0].Body != "Inspect $ARGUMENTS for regressions.\n---\nInclude tests.\n" {
+			t.Fatalf("got[0].Body = %q", got[0].Body)
+		}
+
+		// $ARGUMENTS expansion
+		if exp := got[0].Expand("  go/sdk/core  "); exp != "Inspect go/sdk/core for regressions.\n---\nInclude tests." {
+			t.Fatalf("alpha Expand with args = %q", exp)
+		}
+		if expEmpty := (CommandTemplate{Name: "/echo", Body: "Focus: $ARGUMENTS\n"}).Expand("   "); expEmpty != "Focus:" {
+			t.Fatalf("Expand empty $ARGUMENTS = %q, want %q", expEmpty, "Focus:")
+		}
+
+		// Frontmatter without description falls back to default description
+		if got[1].Name != "/mid" || got[1].Description != "项目命令模板" {
+			t.Fatalf("got[1] = %+v", got[1])
+		}
+
+		// Plain markdown without frontmatter
+		if got[2].Name != "/zeta" || got[2].Description != "项目命令模板" {
+			t.Fatalf("got[2] = %+v", got[2])
+		}
+		if got[2].Body != "Run full lint check and report blockers.\n" {
+			t.Fatalf("got[2].Body = %q", got[2].Body)
+		}
+		// Trailing args expansion when $ARGUMENTS is absent
+		if expNoArgs := got[2].Expand("  "); expNoArgs != "Run full lint check and report blockers." {
+			t.Fatalf("zeta Expand without args = %q", expNoArgs)
+		}
+		if expWithArgs := got[2].Expand("  pkg/mcp only  "); expWithArgs != "Run full lint check and report blockers.\n\npkg/mcp only" {
+			t.Fatalf("zeta Expand with trailing args = %q", expWithArgs)
+		}
+	})
+
+	t.Run("warns_and_skips_builtin_collisions_invalid_names_and_empty_bodies", func(t *testing.T) {
+		root := t.TempDir()
+		builtinsToCheck := []string{
+			"help.md", "exit.md", "steer.md", "follow.md", "cancel.md",
+			"new.md", "sessions.md", "resume.md", "compact.md",
+			"skills.md", "skill.md", "plan.md", "build.md", "model.md",
+		}
+		for _, f := range builtinsToCheck {
+			writeCommandFile(t, root, f, "Attempt to shadow builtin.\n")
+		}
+		writeCommandFile(t, root, ".md", "Empty name.\n")
+		writeCommandFile(t, root, "bad name.md", "Whitespace in command name.\n")
+		writeCommandFile(t, root, "empty.md", "   \n\t\n")
+		writeCommandFile(t, root, "fm-empty.md", "---\ndescription: Empty body\n---\n   \n")
+		writeCommandFile(t, root, "valid-review.md", "---\ndescription: Safe command\n---\nCheck $ARGUMENTS\n")
+
+		var warnings []string
+		got := LoadCommandTemplates(root, func(w string) { warnings = append(warnings, w) })
+		if len(got) != 1 || got[0].Name != "/valid-review" {
+			t.Fatalf("expected only /valid-review to load, got %+v", got)
+		}
+		wantWarnings := len(builtinsToCheck) + 4
+		if len(warnings) != wantWarnings {
+			t.Fatalf("len(warnings) = %d, want %d:\n%s", len(warnings), wantWarnings, strings.Join(warnings, "\n"))
+		}
+
+		// Nil warn callback must not panic.
+		gotNilWarn := LoadCommandTemplates(root, nil)
+		if len(gotNilWarn) != 1 || gotNilWarn[0].Name != "/valid-review" {
+			t.Fatalf("nil warn run got %+v", gotNilWarn)
+		}
+	})
 }
