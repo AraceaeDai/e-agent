@@ -53,6 +53,15 @@ func ReadOnlyCommandsRule() Rule {
 	}
 }
 
+// PlanModeRules returns rules suitable for read-only exploration and planning mode:
+// file-mutating tools are denied and strictly safe read-only commands are auto-allowed.
+func PlanModeRules() []Rule {
+	return []Rule{
+		DenyToolRule("edit_file", "write_file"),
+		ReadOnlyCommandsRule(),
+	}
+}
+
 func extractCommandArgs(args map[string]any) ([]string, bool) {
 	if len(args) == 0 {
 		return nil, false
@@ -99,8 +108,10 @@ func isSafeReadOnlyCommand(argv []string) bool {
 		return isSafeGoCommand(rest)
 	case "git":
 		return isSafeGitCommand(rest)
-	case "ls", "pwd", "cat", "head", "wc", "which":
+	case "ls", "pwd", "cat", "head", "wc", "which", "grep":
 		return true
+	case "rg":
+		return !hasAnyFlag(rest, "pre", "pre-glob")
 	case "tail":
 		for _, arg := range rest {
 			if arg == "-f" || arg == "-F" || arg == "--follow" || strings.HasPrefix(arg, "--follow=") {
@@ -148,7 +159,7 @@ func isSafeGitCommand(rest []string) bool {
 	switch sub {
 	case "status":
 		return !hasAnyFlag(flags, "output", "ext-diff", "textconv")
-	case "diff", "log", "show":
+	case "diff", "log", "show", "rev-parse", "ls-files":
 		return !hasAnyFlag(flags, "output", "ext-diff", "textconv")
 	case "branch":
 		for _, arg := range flags {
