@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,14 +12,18 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/AraceaeDai/e-agent/go/extensions/mcp"
 	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
+	"github.com/AraceaeDai/e-agent/go/extensions/skill"
 	"github.com/AraceaeDai/e-agent/go/internal/fileio"
 	"github.com/AraceaeDai/e-agent/go/internal/output"
 	"github.com/AraceaeDai/e-agent/go/internal/tui"
 	"github.com/AraceaeDai/e-agent/go/providers/openai"
 	"github.com/AraceaeDai/e-agent/go/sdk"
+	"github.com/AraceaeDai/e-agent/go/sdk/event"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
 	"github.com/AraceaeDai/e-agent/go/sdk/policy"
 	"github.com/charmbracelet/x/term"
 )
@@ -39,9 +44,12 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 		dir           string
 		resumeID      string
 		prompt        string
+		reasoning     string
 		stream        bool
 		plain         bool
 		allowReadOnly bool
+		planMode      bool
+		jsonOutput    bool
 		showVersion   bool
 	)
 	fs.StringVar(&modelName, "model", "", "override model name")
@@ -49,9 +57,12 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 	fs.StringVar(&resumeID, "resume", "", "resume session by ID")
 	fs.StringVar(&prompt, "prompt", "", "run a single prompt non-interactively and exit")
 	fs.StringVar(&prompt, "p", "", "shorthand for --prompt")
+	fs.StringVar(&reasoning, "reasoning", "", "override reasoning mode (enabled, disabled, low, medium, high)")
 	fs.BoolVar(&stream, "stream", false, "enable streaming model responses")
 	fs.BoolVar(&plain, "plain", false, "force line-by-line console mode")
 	fs.BoolVar(&allowReadOnly, "allow-readonly", false, "auto-allow safe read-only commands")
+	fs.BoolVar(&planMode, "plan", false, "start in read-only plan mode")
+	fs.BoolVar(&jsonOutput, "json", false, "emit newline-delimited JSON events (requires --prompt)")
 	fs.BoolVar(&showVersion, "version", false, "print version and exit")
 
 	if err := fs.Parse(args); err != nil {
@@ -71,6 +82,18 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 			hasPrompt = true
 		}
 	})
+	if jsonOutput && !hasPrompt {
+		fmt.Fprintln(out, "--json requires --prompt")
+		return 2
+	}
+	if reasoning != "" {
+		switch strings.ToLower(strings.TrimSpace(reasoning)) {
+		case "enabled", "disabled", "on", "off", "low", "medium", "high":
+		default:
+			fmt.Fprintf(out, "invalid --reasoning value %q\n", reasoning)
+			return 2
+		}
+	}
 
 	var a *sdk.Agent
 	if dir != "" {
@@ -93,23 +116,44 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 		a = sdk.New()
 	}
 
+	if a.Tools != nil {
+		if _, ok := a.Tools["read_skill"]; !ok {
+			skill.RegisterTool(a.Tools, a.Root)
+		}
+	}
+
 	useStream := stream || os.Getenv("EAGENT_STREAM") == "1"
-	if modelName != "" {
+	if modelName != "" || reasoning != "" || useStream {
 		cfg := openai.ConfigFromEnv()
-		cfg.Model = modelName
+		if modelName != "" {
+			cfg.Model = modelName
+		}
+		if reasoning != "" {
+			cfg.Reasoning = reasoning
+		}
 		client := openai.NewClient(cfg)
-		a.Model = client.Online
+		if modelName != "" || reasoning != "" {
+			a.Model = client.Online
+		}
 		if useStream {
 			a.Stream = client.Stream
 		}
-	} else if useStream {
-		a.Stream = openai.Stream
 	}
 
+	var buildPolicy *policy.Policy
 	if allowReadOnly {
-		a.Policy = policy.NewPolicy(policy.ReadOnlyCommandsRule())
+		buildPolicy = policy.NewPolicy(policy.ReadOnlyCommandsRule())
+	}
+	if planMode {
+		a.Policy = policy.NewPolicy(policy.PlanModeRules()...)
+	} else if buildPolicy != nil {
+		a.Policy = buildPolicy
 	}
 
+	effectiveModel := strings.TrimSpace(modelName)
+	if effectiveModel == "" {
+		effectiveModel = strings.TrimSpace(os.Getenv("OPENAI_MODEL"))
+	}
 	if s := os.Getenv("EAGENT_WINDOW"); s != "" {
 		n, e := strconv.Atoi(s)
 		if e != nil || n <= a.Reserve {
@@ -117,20 +161,23 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 			return 1
 		}
 		a.Window = n
+	} else if effectiveModel != "" {
+		a.Window = model.DefaultWindow(effectiveModel)
 	}
+
 	if d, e := os.UserConfigDir(); e == nil {
 		a.Dir = filepath.Join(d, "eagent", fileio.Hash(a.Root))
 	} else {
 		fmt.Fprintln(out, e)
 		return 1
 	}
-	if config := os.Getenv("EAGENT_MCP"); config != "" {
-		closeAll, e := mcp.Connect(a.Tools, config)
-		if e != nil {
-			fmt.Fprintln(out, e)
-		}
-		defer closeAll()
+
+	closeAll, e := mcp.ConnectProject(a.Tools, a.Root, os.Getenv("EAGENT_MCP"))
+	if e != nil {
+		fmt.Fprintln(out, e)
 	}
+	defer closeAll()
+
 	if name := os.Getenv("EAGENT_PLUGIN"); name != "" {
 		if name != "test-plan" {
 			fmt.Fprintln(out, "unknown plugin")
@@ -147,8 +194,10 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 			fmt.Fprintln(out, err)
 			return 1
 		}
-		for _, m := range pending {
-			fmt.Fprintln(out, "resumed", resumeID, m.ID, m.Text)
+		if !jsonOutput {
+			for _, m := range pending {
+				fmt.Fprintln(out, "resumed", resumeID, m.ID, m.Text)
+			}
 		}
 	}
 
@@ -157,10 +206,23 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 			fmt.Fprintln(out, "empty prompt")
 			return 1
 		}
+		if expanded, ok := expandTemplateCommand(a, prompt); ok {
+			prompt = expanded
+		}
+		if jsonOutput {
+			return runSingleShotJSON(a, prompt, out)
+		}
 		return runSingleShot(a, prompt, out)
 	}
 
-	replWithPlain(a, in, out, plain)
+	rtCfg := &runtimeConfig{
+		buildPolicy: buildPolicy,
+		modelName:   effectiveModel,
+		reasoning:   reasoning,
+		useStream:   useStream,
+		planMode:    planMode,
+	}
+	replWithConfig(a, in, out, plain, rtCfg)
 	return 0
 }
 
@@ -179,18 +241,57 @@ func runSingleShot(a *sdk.Agent, prompt string, out io.Writer) int {
 	return 0
 }
 
+func runSingleShotJSON(a *sdk.Agent, prompt string, out io.Writer) int {
+	prevEvent := a.OnEvent
+	defer func() { a.OnEvent = prevEvent }()
+	secret := os.Getenv("OPENAI_API_KEY")
+	var mu sync.Mutex
+	a.OnEvent = func(e sdk.Event) {
+		safe := event.Redact(e, secret)
+		b, err := json.Marshal(safe)
+		if err != nil {
+			return
+		}
+		b = append(b, '\n')
+		mu.Lock()
+		_, _ = out.Write(b)
+		mu.Unlock()
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	res, err := a.Run(ctx, prompt)
+	if err != nil || res.Status != sdk.Completed {
+		return 1
+	}
+	return 0
+}
+
 func repl(a *sdk.Agent, in io.Reader, out io.Writer) {
 	replWithPlain(a, in, out, false)
 }
 
 func replWithPlain(a *sdk.Agent, in io.Reader, out io.Writer, forcePlain bool) {
+	replWithConfig(a, in, out, forcePlain, nil)
+}
+
+func replWithConfig(a *sdk.Agent, in io.Reader, out io.Writer, forcePlain bool, cfg *runtimeConfig) {
 	stdin, okIn := in.(*os.File)
 	stdout, okOut := out.(*os.File)
 	if !forcePlain && okIn && okOut && term.IsTerminal(stdin.Fd()) && term.IsTerminal(stdout.Fd()) && os.Getenv("EAGENT_PLAIN") != "1" && os.Getenv("TERM") != "dumb" {
-		if err := tui.Run(a, in, out, func(s string) string { return local(a, s) }); err != nil {
+		var opts tui.Options
+		if cfg != nil {
+			opts = tui.Options{
+				Plan:        cfg.planMode,
+				Stream:      cfg.useStream,
+				Model:       cfg.modelName,
+				Reasoning:   cfg.reasoning,
+				BuildPolicy: cfg.buildPolicy,
+			}
+		}
+		if err := tui.RunWithOptions(a, in, out, func(s string) string { return localWithConfig(a, cfg, s) }, opts); err != nil {
 			fmt.Fprintln(out, err)
 		}
 		return
 	}
-	console(a, in, out, okIn && term.IsTerminal(stdin.Fd()))
+	consoleWithConfig(a, in, out, okIn && term.IsTerminal(stdin.Fd()), cfg)
 }

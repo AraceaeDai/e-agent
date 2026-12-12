@@ -61,3 +61,42 @@ func TestTurnToolArgsAndOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestTurnUsageFormatting(t *testing.T) {
+	cases := []struct {
+		name  string
+		usage model.Usage
+		want  string
+	}{
+		{
+			name:  "basic counts only",
+			usage: model.Usage{InputTokens: 10, OutputTokens: 5, TotalTokens: 15},
+			want:  "tokens: input 10, output 5, total 15\n",
+		},
+		{
+			name:  "cached only",
+			usage: model.Usage{InputTokens: 100, OutputTokens: 20, TotalTokens: 120, CachedTokens: 80},
+			want:  "tokens: input 100, output 20, total 120 (cached 80)\n",
+		},
+		{
+			name:  "reasoning only",
+			usage: model.Usage{InputTokens: 50, OutputTokens: 60, TotalTokens: 110, ReasoningTokens: 40},
+			want:  "tokens: input 50, output 60, total 110 (reasoning 40)\n",
+		},
+		{
+			name:  "cached and reasoning",
+			usage: model.Usage{InputTokens: 200, OutputTokens: 90, TotalTokens: 290, CachedTokens: 150, ReasoningTokens: 60},
+			want:  "tokens: input 200, output 90, total 290 (cached 150, reasoning 60)\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			turn := NewTurn(&out)
+			turn.Event(event.Event{Kind: event.UsageReported, Usage: tc.usage})
+			if got := out.String(); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

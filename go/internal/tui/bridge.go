@@ -50,6 +50,8 @@ func (m *model) start(input string) tea.Cmd {
 	m.live = -1
 	m.offset = 0
 	m.tokens = 0
+	m.cached = 0
+	m.reasoning = 0
 	compact := input == "/compact"
 	if !compact {
 		m.add("你", input)
@@ -121,6 +123,8 @@ func (m *model) receive(e sdk.Event) {
 		m.window = e.Window
 	case sdk.UsageReported:
 		m.tokens += e.Usage.TotalTokens
+		m.cached += e.Usage.CachedTokens
+		m.reasoning += e.Usage.ReasoningTokens
 	case sdk.ToolRequested:
 		m.live = -1
 		m.add("工具", e.Tool)
@@ -234,6 +238,8 @@ func (m *model) restore() {
 	m.offset = 0
 	m.estimate = 0
 	m.tokens = 0
+	m.cached = 0
+	m.reasoning = 0
 	for _, v := range m.agent.History {
 		switch v.Role {
 		case "user":

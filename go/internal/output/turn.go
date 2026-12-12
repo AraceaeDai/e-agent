@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/AraceaeDai/e-agent/go/sdk/event"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
 )
 
 // Turn displays provisional text as it arrives. Only the completed response
@@ -58,9 +59,23 @@ func (t *Turn) Event(e event.Event) {
 	case event.BudgetEstimated, event.ToolRequested, event.InputAccepted:
 		t.text.Reset()
 	case event.UsageReported:
-		fmt.Fprintf(t.out, "tokens: input %d, output %d, total %d\n", e.Usage.InputTokens, e.Usage.OutputTokens, e.Usage.TotalTokens)
+		fmt.Fprintf(t.out, "tokens: input %d, output %d, total %d%s\n", e.Usage.InputTokens, e.Usage.OutputTokens, e.Usage.TotalTokens, formatUsageExtras(e.Usage))
 	}
 	Event(t.out, e)
+}
+
+func formatUsageExtras(u model.Usage) string {
+	var parts []string
+	if u.CachedTokens > 0 {
+		parts = append(parts, fmt.Sprintf("cached %d", u.CachedTokens))
+	}
+	if u.ReasoningTokens > 0 {
+		parts = append(parts, fmt.Sprintf("reasoning %d", u.ReasoningTokens))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(parts, ", ") + ")"
 }
 
 func (t *Turn) Finish(text, status string, edited bool, err error) {
