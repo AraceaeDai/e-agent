@@ -1,6 +1,7 @@
 package skill
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -8,6 +9,9 @@ import (
 	"testing"
 
 	"github.com/AraceaeDai/e-agent/go/internal/fileio"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
+	"github.com/AraceaeDai/e-agent/go/sdk/policy"
+	"github.com/AraceaeDai/e-agent/go/sdk/tool"
 )
 
 func writeSkillFile(t *testing.T, root, name, content string) string {
@@ -319,5 +323,122 @@ func TestCatalogSizeLimitsAndNonRegularSkillFile(t *testing.T) {
 	}
 	if !strings.Contains(joined, "dirskill") {
 		t.Fatalf("expected non-regular file warning for dirskill, got:\n%s", joined)
+	}
+}
+
+func TestLookup(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "workspace")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	raw := "---\nname: review\ndescription: Code review checklist\n---\n  Check edge cases and tests.  \n"
+	writeSkillFile(t, root, "review", raw)
+	writeSkillFile(t, root, "badmeta", "---\nname: wrong\ndescription: mismatch\n---\nbody\n")
+	// Outside root decoy to ensure traversal cannot reach parent/SKILL.md or sibling skills.
+	if err := os.WriteFile(filepath.Join(parent, "SKILL.md"), []byte("---\nname: ..\ndescription: escape\n---\nhack\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeSkillFile(t, parent, "outside", "---\nname: outside\ndescription: outside root\n---\nhack\n")
+
+	sk, ok := Lookup(root, "review")
+	if !ok {
+		t.Fatal("expected Lookup to find valid skill 'review'")
+	}
+	wantPath := filepath.Join(".agents", "skills", "review", "SKILL.md")
+	if sk.Name != "review" || sk.Description != "Code review checklist" || sk.Path != wantPath || sk.Version != fileio.Hash(raw) {
+		t.Fatalf("unexpected Skill metadata: %+v", sk)
+	}
+	if sk.Body != "  Check edge cases and tests.  \n" {
+		t.Fatalf("unexpected Skill body: %q", sk.Body)
+	}
+
+	invalidNames := []string{
+		"",
+		".",
+		"..",
+		"../outside",
+		"..\\outside",
+		"../../outside",
+		"review/..",
+		"sub/review",
+		"sub\\review",
+		"/review",
+		"\\review",
+		"review\x00",
+		"missing",
+		"badmeta",
+	}
+	for _, bad := range invalidNames {
+		if got, ok := Lookup(root, bad); ok {
+			t.Fatalf("Lookup(%q) = (%+v, true), want false", bad, got)
+		}
+	}
+}
+
+func TestRegisterToolReadSkill(t *testing.T) {
+	root := t.TempDir()
+	writeSkillFile(t, root, "migrate", "---\nname: migrate\ndescription: Run DB migration\n---\n\nStep 1: Backup.\nStep 2: Apply.\n\n")
+
+	// Nil registry must not panic.
+	RegisterTool(nil, root)
+
+	reg := tool.Registry{}
+	RegisterTool(reg, root)
+
+	spec, ok := reg["read_skill"]
+	if !ok {
+		t.Fatal("expected read_skill tool to be registered")
+	}
+	if spec.Source != root || spec.Risk || spec.Description != "Load full instructions of an available skill by name on demand" {
+		t.Fatalf("unexpected read_skill spec: Source=%q Risk=%v Description=%q", spec.Source, spec.Risk, spec.Description)
+	}
+
+	neverApprove := policy.Approve(func(string) bool {
+		t.Fatal("read_skill has Risk=false and must not request approval")
+		return false
+	})
+
+	// Valid execution (with surrounding whitespace trimmed).
+	res := reg.Exec(context.Background(), model.Call{
+		ID:   "call-1",
+		Type: "function",
+		Fn:   model.Function{Name: "read_skill", Arguments: `{"name":"  migrate  "}`},
+	}, neverApprove)
+	wantPath := filepath.Join(".agents", "skills", "migrate", "SKILL.md")
+	wantText := "skill migrate (" + wantPath + ")\nStep 1: Backup.\nStep 2: Apply."
+	if res.Role != "tool" || res.ID != "call-1" || res.Text != wantText {
+		t.Fatalf("Exec valid read_skill = %+v, want Text=%q", res, wantText)
+	}
+
+	// Unknown skill returns clean error message.
+	missingRes := reg.Exec(context.Background(), model.Call{
+		ID:   "call-2",
+		Type: "function",
+		Fn:   model.Function{Name: "read_skill", Arguments: `{"name":"nonexistent"}`},
+	}, neverApprove)
+	if missingRes.Text != "error: unknown skill: nonexistent" {
+		t.Fatalf("Exec unknown skill = %q, want %q", missingRes.Text, "error: unknown skill: nonexistent")
+	}
+
+	// Path traversal attempt via tool execution is rejected.
+	travRes := reg.Exec(context.Background(), model.Call{
+		ID:   "call-3",
+		Type: "function",
+		Fn:   model.Function{Name: "read_skill", Arguments: `{"name":"../secret"}`},
+	}, neverApprove)
+	if travRes.Text != "error: unknown skill: ../secret" {
+		t.Fatalf("Exec traversal skill = %q, want %q", travRes.Text, "error: unknown skill: ../secret")
+	}
+
+	// Schema validation rejects missing required 'name' or extra fields.
+	badArgsRes := reg.Exec(context.Background(), model.Call{
+		ID:   "call-4",
+		Type: "function",
+		Fn:   model.Function{Name: "read_skill", Arguments: `{}`},
+	}, neverApprove)
+	if badArgsRes.Text != "error: invalid arguments" {
+		t.Fatalf("Exec invalid args = %q, want %q", badArgsRes.Text, "error: invalid arguments")
 	}
 }
