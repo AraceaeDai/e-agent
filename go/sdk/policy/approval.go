@@ -113,18 +113,20 @@ func (e RuleEffect) String() string {
 // Rule inspects a Request and returns whether to allow, deny, or ask.
 type Rule func(Request) RuleEffect
 
-// Policy evaluates ordered approval rules and caches session-allowed tools.
+// Policy evaluates ordered approval rules and caches session-allowed tools and request scopes.
 // Policy is safe for concurrent use.
 type Policy struct {
 	mu             sync.Mutex
 	rules          []Rule
 	sessionAllowed map[string]bool
+	sessionScopes  map[string]bool
 }
 
 // NewPolicy constructs a Policy with optional ordered rules.
 func NewPolicy(rules ...Rule) *Policy {
 	p := &Policy{
 		sessionAllowed: make(map[string]bool),
+		sessionScopes:  make(map[string]bool),
 	}
 	p.AddRule(rules...)
 	return p
@@ -144,6 +146,54 @@ func (p *Policy) AddRule(rules ...Rule) {
 	}
 }
 
+// SessionScope computes the session approval scope key for req.
+// Non-command tools scope to req.Tool. For run_command, shell interpreters
+// scope to the exact argv, multi-subcommand CLIs scope to "binary subcommand",
+// and other executables scope to the binary token.
+func SessionScope(req Request) string {
+	if req.Tool != "run_command" {
+		return req.Tool
+	}
+	argv, ok := extractCommandArgs(req.Args)
+	if !ok || len(argv) == 0 {
+		return "run_command"
+	}
+	base := baseCommandName(argv[0])
+	if isShellInterpreter(base) {
+		b, _ := json.Marshal(argv)
+		return "run_command:exact:" + string(b)
+	}
+	if isMultiSubcommandCLI(base) && len(argv) >= 2 && !strings.HasPrefix(argv[1], "-") {
+		return "run_command:sub:" + argv[0] + " " + argv[1]
+	}
+	return "run_command:bin:" + argv[0]
+}
+
+func baseCommandName(cmd string) string {
+	if idx := strings.LastIndexAny(cmd, `/\`); idx >= 0 {
+		cmd = cmd[idx+1:]
+	}
+	return strings.ToLower(cmd)
+}
+
+func isShellInterpreter(base string) bool {
+	switch strings.TrimSuffix(base, ".exe") {
+	case "sh", "bash", "zsh", "dash", "ksh", "cmd", "powershell", "pwsh":
+		return true
+	default:
+		return false
+	}
+}
+
+func isMultiSubcommandCLI(base string) bool {
+	switch strings.TrimSuffix(base, ".exe") {
+	case "go", "git", "docker", "kubectl", "npm", "pnpm", "yarn", "bun", "cargo", "pip", "pip3", "uv", "gh", "make":
+		return true
+	default:
+		return false
+	}
+}
+
 // AllowToolForSession records tool as allowed for the remainder of the session.
 // Explicit RuleDeny rules still take precedence over session allowlists.
 func (p *Policy) AllowToolForSession(tool string) {
@@ -158,7 +208,32 @@ func (p *Policy) AllowToolForSession(tool string) {
 	p.sessionAllowed[tool] = true
 }
 
-// IsSessionAllowed reports whether tool is currently allowed for the session.
+// AllowRequestForSession records req's session scope as allowed for the remainder of the session.
+// For non-run_command tools (or run_command without argv), this records tool-level approval.
+func (p *Policy) AllowRequestForSession(req Request) {
+	if p == nil || req.Tool == "" {
+		return
+	}
+	scope := SessionScope(req)
+	if scope == "" {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if scope == req.Tool {
+		if p.sessionAllowed == nil {
+			p.sessionAllowed = make(map[string]bool)
+		}
+		p.sessionAllowed[req.Tool] = true
+		return
+	}
+	if p.sessionScopes == nil {
+		p.sessionScopes = make(map[string]bool)
+	}
+	p.sessionScopes[scope] = true
+}
+
+// IsSessionAllowed reports whether tool is currently allowed at the blanket tool level for the session.
 func (p *Policy) IsSessionAllowed(tool string) bool {
 	if p == nil || tool == "" {
 		return false
@@ -168,7 +243,22 @@ func (p *Policy) IsSessionAllowed(tool string) bool {
 	return p.sessionAllowed[tool]
 }
 
-// ResetSession clears all session-level tool approvals while keeping configured rules.
+// IsRequestSessionAllowed reports whether req is allowed for the session either via
+// a blanket tool-level approval or a matching scoped session approval.
+func (p *Policy) IsRequestSessionAllowed(req Request) bool {
+	if p == nil || req.Tool == "" {
+		return false
+	}
+	scope := SessionScope(req)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.sessionAllowed[req.Tool] {
+		return true
+	}
+	return p.sessionScopes[scope]
+}
+
+// ResetSession clears all session-level tool and scoped approvals while keeping configured rules.
 func (p *Policy) ResetSession() {
 	if p == nil {
 		return
@@ -176,6 +266,7 @@ func (p *Policy) ResetSession() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.sessionAllowed = make(map[string]bool)
+	p.sessionScopes = make(map[string]bool)
 }
 
 // Evaluate runs configured rules in order and returns the first non-Ask effect,
@@ -220,7 +311,7 @@ func CheckRequest(ctx context.Context, p *Policy, approver Approver, legacy Appr
 		case RuleAllow:
 			return nil
 		}
-		if p.IsSessionAllowed(req.Tool) {
+		if p.IsRequestSessionAllowed(req) {
 			return nil
 		}
 	}
@@ -242,7 +333,7 @@ func CheckRequest(ctx context.Context, p *Policy, approver Approver, legacy Appr
 			return nil
 		case AllowSession:
 			if p != nil && req.Tool != "" {
-				p.AllowToolForSession(req.Tool)
+				p.AllowRequestForSession(req)
 			}
 			return nil
 		default:
