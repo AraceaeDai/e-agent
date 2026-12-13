@@ -12,7 +12,10 @@ import (
 	"github.com/AraceaeDai/e-agent/go/sdk/policy"
 )
 
-var ErrStepLimit = core.ErrStepLimit
+var (
+	ErrStepLimit = core.ErrStepLimit
+	ErrYield     = core.ErrYield
+)
 
 // Result keeps the model reply separate from session evidence and execution errors.
 type Result struct {
@@ -21,6 +24,7 @@ type Result struct {
 	Status           event.Status
 	Text             string
 	Edited           bool
+	Yielded          bool
 	LastCommand      string
 	LastExit         *int
 }
@@ -28,12 +32,36 @@ type Result struct {
 // Run executes one turn and queued inputs. A non-nil error can
 // accompany a usable reply, for example when the final snapshot cannot be saved.
 func (a *Agent) Run(ctx context.Context, input string) (Result, error) {
+	return a.executeRun(ctx, input, false)
+}
+
+// Continue resumes execution from a yielded tool batch or paused checkpoint
+// without fabricating empty user prompts or skipping pending tool calls.
+func (a *Agent) Continue(ctx context.Context) (Result, error) {
+	a.control.mu.Lock()
+	busy := a.control.cancel != nil
+	a.control.mu.Unlock()
+	if busy {
+		return Result{Status: event.Failed}, ErrBusy
+	}
+	pending, err := core.PendingCalls(a.History)
+	if err != nil {
+		return Result{Status: event.Failed}, err
+	}
+	if !a.Yielded && len(pending) == 0 {
+		return Result{Status: event.Failed}, ErrNotYielded
+	}
+	return a.executeRun(ctx, "", true)
+}
+
+func (a *Agent) executeRun(ctx context.Context, input string, resumePending bool) (Result, error) {
 	ctx, err := a.control.begin(ctx)
 	if err != nil {
 		return Result{Status: event.Failed}, err
 	}
 	defer a.control.end()
-	a.usage = model.Usage{}
+	a.resetUsage()
+	a.Yielded = false
 	runID := rand.Text()
 	if a.ID == "" {
 		a.ID = rand.Text()
@@ -54,15 +82,27 @@ func (a *Agent) Run(ctx context.Context, input string) (Result, error) {
 	}
 	defer func() { a.loopGuard = nil }()
 	a.emit(event.Event{Kind: event.RunStarted})
-	text, err := a.loop(ctx, input)
+	text, err := a.loop(ctx, input, resumePending)
 	a.control.closeInput()
 	if err == nil {
 		err = ctx.Err()
 	}
+
+	yielded := errors.Is(err, core.ErrYield)
+	if yielded {
+		a.Started = ""
+		a.Yielded = true
+	}
+
+	usage := a.totalUsage()
 	r := Result{
-		Usage: a.usage,
-		RunID: runID, SessionID: a.ID, Text: text,
-		Edited: a.Edited, LastCommand: a.LastCommand,
+		Usage:       usage,
+		RunID:       runID,
+		SessionID:   a.ID,
+		Text:        text,
+		Edited:      a.Edited,
+		Yielded:     yielded,
+		LastCommand: a.LastCommand,
 	}
 	if a.LastExit != nil {
 		exit := *a.LastExit
@@ -75,10 +115,14 @@ func (a *Agent) Run(ctx context.Context, input string) (Result, error) {
 	if e := a.save(); e != nil {
 		err = errors.Join(err, fmt.Errorf("save failed: %w", e))
 		r.Status = event.Failed
+		r.Yielded = false
 	} else {
 		switch {
 		case err == nil:
 			r.Status = event.Completed
+		case yielded:
+			r.Status = event.Yielded
+			a.emit(event.Event{Kind: event.RunYielded, Status: event.Yielded, Text: err.Error(), Usage: usage})
 		case ctx.Err() != nil && errors.Is(err, ctx.Err()):
 			r.Status = event.Cancelled
 		case errors.Is(err, ErrStepLimit):

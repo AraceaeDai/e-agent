@@ -24,9 +24,11 @@ type Dir string
 
 var (
 	_ workspace.Workspace        = Dir("")
+	_ workspace.ContextFiles     = Dir("")
 	_ workspace.StreamRunner     = Dir("")
 	_ workspace.OptionRunner     = Dir("")
 	_ workspace.Writer           = Dir("")
+	_ workspace.VersionedWriter  = Dir("")
 	_ workspace.Lister           = Dir("")
 	_ workspace.AdvancedSearcher = Dir("")
 )
@@ -34,6 +36,13 @@ var (
 func (d Dir) Source() string { return string(d) }
 
 func (root Dir) Read(p string) (string, error) { return fileio.Read(string(root), p) }
+
+func (root Dir) ReadContext(ctx context.Context, p string) (string, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	return root.Read(p)
+}
 
 func (root Dir) Search(ctx context.Context, query string) (string, error) {
 	return root.SearchOptions(ctx, workspace.SearchOptions{Query: query})
@@ -448,7 +457,21 @@ func applyEditMatch(s, old, next string) (string, error) {
 	return s[:first.start] + adaptedNext + s[last.contentEnd:], nil
 }
 
+func (root Dir) EditContext(ctx context.Context, path, version, old, next string, write bool) (string, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	return root.Edit(path, version, old, next, write)
+}
+
 func (root Dir) Write(path, content string, write bool) (string, error) {
+	return root.WriteContext(context.Background(), path, "", content, write)
+}
+
+func (root Dir) WriteContext(ctx context.Context, path, expectedVersion, content string, write bool) (string, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return "", ctx.Err()
+	}
 	d := string(root)
 	clean, err := fileio.CleanLocal(path)
 	if err != nil {
@@ -469,13 +492,24 @@ func (root Dir) Write(path, content string, write bool) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if expectedVersion != "" {
+			if cur := workspace.Version(oldContent); cur != expectedVersion {
+				return "", fmt.Errorf("version conflict (current %s), reread", cur)
+			}
+		}
 		diff = unifiedDiff(displayPath, oldContent, content, true)
 	} else {
+		if expectedVersion != "" {
+			return "", errors.New("version conflict (file does not exist), reread")
+		}
 		mode = 0o644
 		diff = unifiedDiff(displayPath, "", content, false)
 	}
 	diff = wirefmt.Clip(diff)
 	if write {
+		if ctx != nil && ctx.Err() != nil {
+			return "", ctx.Err()
+		}
 		if err := fileio.Write(d, clean, content, mode); err != nil {
 			return "", err
 		}

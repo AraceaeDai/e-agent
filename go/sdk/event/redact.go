@@ -9,11 +9,18 @@ import (
 const RedactedPlaceholder = "[redacted]"
 
 // Redact returns a copy of e with all non-empty secrets replaced by
-// "[redacted]" across text, error, tool, arguments, and model delta fields.
+// "[redacted]" across text, error, tool, arguments, metadata, and model delta fields.
 // If e.Version is 0, it is normalized to SchemaVersion.
 func Redact(e Event, secrets ...string) Event {
 	if e.Version == 0 {
 		e.Version = SchemaVersion
+	}
+	if len(e.Metadata) > 0 {
+		cloned := make(map[string]string, len(e.Metadata))
+		for k, v := range e.Metadata {
+			cloned[k] = v
+		}
+		e.Metadata = cloned
 	}
 	replacer := newSecretReplacer(secrets)
 	if replacer == nil {
@@ -24,11 +31,16 @@ func Redact(e Event, secrets ...string) Event {
 	e.Tool = replacer.Replace(e.Tool)
 	e.Arguments = replacer.Replace(e.Arguments)
 	e.CallID = replacer.Replace(e.CallID)
+	e.ParentCallID = replacer.Replace(e.ParentCallID)
 	e.InputKind = replacer.Replace(e.InputKind)
 	e.Delta.Text = replacer.Replace(e.Delta.Text)
+	e.Delta.Reasoning = replacer.Replace(e.Delta.Reasoning)
 	e.Delta.Arguments = replacer.Replace(e.Delta.Arguments)
 	e.Delta.Tool = replacer.Replace(e.Delta.Tool)
 	e.Delta.CallID = replacer.Replace(e.Delta.CallID)
+	for k, v := range e.Metadata {
+		e.Metadata[k] = replacer.Replace(v)
+	}
 	return e
 }
 

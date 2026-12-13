@@ -12,10 +12,17 @@ import (
 )
 
 func Register(r tool.Registry, ws workspace.Workspace) {
-	add := func(n, desc string, s tool.Args, risk bool, fn func(context.Context, tool.Args) (string, error)) {
-		r.Add(n, tool.Tool{Source: ws.Source(), Description: desc, Schema: s, Risk: risk, Run: fn})
+	addReadOnly := func(n, desc string, s tool.Args, fn func(context.Context, tool.Args) (string, error)) {
+		_ = r.AddBuiltin(n, tool.Tool{
+			Source:      ws.Source(),
+			Description: desc,
+			Schema:      s,
+			Risk:        false,
+			ReadOnly:    true,
+			Run:         fn,
+		})
 	}
-	add("search", "Search workspace files by literal text or regex", tool.Schema("query:string path?:string regex?:boolean"), false, func(ctx context.Context, p tool.Args) (string, error) {
+	addReadOnly("search", "Search workspace files by literal text or regex", tool.Schema("query:string path?:string regex?:boolean"), func(ctx context.Context, p tool.Args) (string, error) {
 		query := p["query"].(string)
 		pathFilter, _ := p["path"].(string)
 		regex, _ := p["regex"].(bool)
@@ -31,8 +38,8 @@ func Register(r tool.Registry, ws workspace.Workspace) {
 		}
 		return ws.Search(ctx, query)
 	})
-	add("read_file", "Read numbered lines and full version", tool.Schema("path:string start_line?:integer end_line?:integer"), false, func(_ context.Context, p tool.Args) (string, error) {
-		s, e := ws.Read(p["path"].(string))
+	addReadOnly("read_file", "Read numbered lines and full version", tool.Schema("path:string start_line?:integer end_line?:integer"), func(ctx context.Context, p tool.Args) (string, error) {
+		s, e := workspace.ReadFile(ctx, ws, p["path"].(string))
 		if e != nil {
 			return "", e
 		}
@@ -54,34 +61,41 @@ func Register(r tool.Registry, ws workspace.Workspace) {
 		}
 		return wirefmt.Clip(b.String()), nil
 	})
-	edit := func(p tool.Args, write bool) (string, error) {
-		return ws.Edit(p["path"].(string), p["version"].(string), p["old"].(string), p["new"].(string), write)
+	edit := func(ctx context.Context, p tool.Args, write bool) (string, error) {
+		return workspace.EditFile(ctx, ws, p["path"].(string), p["version"].(string), p["old"].(string), p["new"].(string), write)
 	}
-	r.Add("edit_file", tool.Tool{
+	_ = r.AddBuiltin("edit_file", tool.Tool{
 		Source: ws.Source(), Description: "Replace one exact match using read_file version",
-		Schema: tool.Schema("path:string version:string old:string new:string"), Risk: true,
-		Preview: func(p tool.Args) (string, error) { return edit(p, false) },
-		Run: func(_ context.Context, p tool.Args) (string, error) {
-			diff, err := edit(p, true)
+		Schema:         tool.Schema("path:string version:string old:string new:string"),
+		Risk:           true,
+		Preview:        func(p tool.Args) (string, error) { return edit(context.Background(), p, false) },
+		PreviewContext: func(ctx context.Context, p tool.Args) (string, error) { return edit(ctx, p, false) },
+		Run: func(ctx context.Context, p tool.Args) (string, error) {
+			diff, err := edit(ctx, p, true)
 			if err != nil {
 				return "", err
 			}
-			if updated, rerr := ws.Read(p["path"].(string)); rerr == nil {
+			if updated, rerr := workspace.ReadFile(ctx, ws, p["path"].(string)); rerr == nil {
 				return wirefmt.Clip(fmt.Sprintf("version %s\n%s", workspace.Version(updated), diff)), nil
 			}
 			return diff, nil
 		},
 	})
-	if w, ok := ws.(workspace.Writer); ok {
-		writeFile := func(p tool.Args, write bool) (string, error) {
-			return w.Write(p["path"].(string), p["content"].(string), write)
+	_, hasWriter := ws.(workspace.Writer)
+	_, hasVersionedWriter := ws.(workspace.VersionedWriter)
+	if hasWriter || hasVersionedWriter {
+		writeFile := func(ctx context.Context, p tool.Args, write bool) (string, error) {
+			expectedVer, _ := p["expected_version"].(string)
+			return workspace.WriteFile(ctx, ws, p["path"].(string), expectedVer, p["content"].(string), write)
 		}
-		r.Add("write_file", tool.Tool{
+		_ = r.AddBuiltin("write_file", tool.Tool{
 			Source: ws.Source(), Description: "Create or overwrite a file in workspace",
-			Schema: tool.Schema("path:string content:string"), Risk: true,
-			Preview: func(p tool.Args) (string, error) { return writeFile(p, false) },
-			Run: func(_ context.Context, p tool.Args) (string, error) {
-				diff, err := writeFile(p, true)
+			Schema:         tool.Schema("path:string content:string expected_version?:string"),
+			Risk:           true,
+			Preview:        func(p tool.Args) (string, error) { return writeFile(context.Background(), p, false) },
+			PreviewContext: func(ctx context.Context, p tool.Args) (string, error) { return writeFile(ctx, p, false) },
+			Run: func(ctx context.Context, p tool.Args) (string, error) {
+				diff, err := writeFile(ctx, p, true)
 				if err != nil {
 					return "", err
 				}
@@ -90,7 +104,7 @@ func Register(r tool.Registry, ws workspace.Workspace) {
 		})
 	}
 	if l, ok := ws.(workspace.Lister); ok {
-		add("list_files", "List files and directories in workspace", tool.Schema("path?:string pattern?:string max_depth?:integer"), false, func(ctx context.Context, p tool.Args) (string, error) {
+		addReadOnly("list_files", "List files and directories in workspace", tool.Schema("path?:string pattern?:string max_depth?:integer"), func(ctx context.Context, p tool.Args) (string, error) {
 			subPath, _ := p["path"].(string)
 			pattern, _ := p["pattern"].(string)
 			maxDepth := 0

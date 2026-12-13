@@ -374,13 +374,30 @@ func requestBodyWithConfig(q model.Request, base string, stream, includeUsage bo
 	}
 
 	raw, err := json.Marshal(q)
-	if err != nil || (!stream && len(thinking) == 0 && effort == "") {
-		return raw, err
+	if err != nil {
+		return nil, err
+	}
+	hasParts := false
+	for _, m := range q.Messages {
+		if len(m.Parts) > 0 {
+			hasParts = true
+			break
+		}
+	}
+	if !stream && len(thinking) == 0 && effort == "" && !hasParts {
+		return raw, nil
 	}
 	// Request.MarshalJSON removes local usage metadata from history.
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return nil, err
+	}
+	if hasParts {
+		msgsBytes, err := encodeMultimodalMessages(q.Messages)
+		if err != nil {
+			return nil, err
+		}
+		fields["messages"] = msgsBytes
 	}
 	if len(thinking) > 0 {
 		fields["thinking"] = thinking
@@ -399,4 +416,57 @@ func requestBodyWithConfig(q model.Request, base string, stream, includeUsage bo
 		}
 	}
 	return json.Marshal(fields)
+}
+
+func encodeMultimodalMessages(msgs []model.Message) (json.RawMessage, error) {
+	out := make([]map[string]any, 0, len(msgs))
+	for _, m := range msgs {
+		item := map[string]any{"role": m.Role}
+		if m.ID != "" {
+			item["tool_call_id"] = m.ID
+		}
+		if len(m.Calls) > 0 {
+			item["tool_calls"] = m.Calls
+		}
+		if m.Reasoning != "" {
+			item["reasoning_content"] = m.Reasoning
+		}
+		if len(m.Parts) == 0 {
+			item["content"] = m.Text
+		} else {
+			parts := make([]map[string]any, 0, len(m.Parts)+1)
+			if m.Text != "" {
+				parts = append(parts, map[string]any{"type": "text", "text": m.Text})
+			}
+			for _, p := range m.Parts {
+				switch p.Type {
+				case "", "text":
+					parts = append(parts, map[string]any{"type": "text", "text": p.Text})
+				case "image_url":
+					parts = append(parts, map[string]any{
+						"type":      "image_url",
+						"image_url": map[string]any{"url": p.URL},
+					})
+				case "image":
+					media := p.MediaType
+					if media == "" {
+						media = "image/png"
+					}
+					url := p.URL
+					if url == "" && p.Data != "" {
+						url = "data:" + media + ";base64," + p.Data
+					}
+					parts = append(parts, map[string]any{
+						"type":      "image_url",
+						"image_url": map[string]any{"url": url},
+					})
+				default:
+					parts = append(parts, map[string]any{"type": p.Type, "text": p.Text})
+				}
+			}
+			item["content"] = parts
+		}
+		out = append(out, item)
+	}
+	return json.Marshal(out)
 }

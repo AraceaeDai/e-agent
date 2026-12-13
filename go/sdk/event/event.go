@@ -17,6 +17,7 @@ const (
 	Failed       Status = "failed"
 	Cancelled    Status = "cancelled"
 	LimitReached Status = "limit_reached"
+	Yielded      Status = "yielded"
 )
 
 type EventKind string
@@ -32,6 +33,7 @@ const (
 	ToolOutput       EventKind = "tool_output"
 	ToolResult       EventKind = "tool_result"
 	Warning          EventKind = "warning"
+	RunYielded       EventKind = "run_yielded"
 	RunFinished      EventKind = "run_finished"
 )
 
@@ -47,8 +49,10 @@ type Event struct {
 	InputKind                            string
 	Kind                                 EventKind
 	RunID, SessionID                     string
+	ParentCallID                         string
 	Sequence                             int
 	Status                               Status
 	CallID, Tool, Arguments, Text, Error string
+	Metadata                             map[string]string
 	Estimate, Reserve, Window            int
 }

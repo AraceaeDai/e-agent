@@ -19,10 +19,13 @@ import (
 type Session struct {
 	LastExit                   *int
 	Edited                     bool
+	Yielded                    bool `json:",omitempty"`
+	Tainted                    bool `json:",omitempty"`
 	LastCommand                string
 	Cut                        int
 	Summary                    string
 	Folded                     map[string]string `json:",omitempty"`
+	Metadata                   map[string]string `json:",omitempty"`
 	Pending                    *skill.Skill
 	Used                       []skill.Skill
 	Sources                    []string
@@ -42,10 +45,7 @@ type Summary struct {
 	Messages  int
 }
 
-func (a *Session) Save(dir, root string) error {
-	if dir == "" {
-		return nil
-	}
+func (a *Session) prepareSave(root string) {
 	if a.ID == "" {
 		a.ID = rand.Text()
 	}
@@ -54,7 +54,84 @@ func (a *Session) Save(dir, root string) error {
 		a.CreatedAt = now
 	}
 	a.UpdatedAt = now
-	a.Project = root
+	if root != "" {
+		a.Project = root
+	}
+}
+
+// MarshalSnapshot serializes the session into portable JSON bytes without
+// touching the local filesystem, suitable for database checkpoint storage.
+func (a *Session) MarshalSnapshot() ([]byte, error) {
+	if a == nil {
+		return nil, errors.New("nil session")
+	}
+	cp := *a
+	cp.prepareSave(cp.Project)
+	a.ID = cp.ID
+	a.CreatedAt = cp.CreatedAt
+	a.UpdatedAt = cp.UpdatedAt
+	return []byte(wirefmt.Encode(&cp)), nil
+}
+
+// RestoreSnapshot restores a session from portable snapshot bytes produced by
+// MarshalSnapshot. When the snapshot was saved in a yielded state, unpaired
+// trailing tool calls are preserved so Agent.Continue can execute them; for
+// crash snapshots (Yielded == false), interrupted calls are marked not started
+// or unknown outcome without replaying side effects.
+func (a *Session) RestoreSnapshot(data []byte) ([]model.Message, error) {
+	if a == nil {
+		return nil, errors.New("nil session")
+	}
+	var s Session
+	if err := json.Unmarshal(data, &s); err != nil || s.ID == "" {
+		return nil, errors.New("invalid session snapshot")
+	}
+	return a.applyRestored(s)
+}
+
+func (a *Session) applyRestored(s Session) ([]model.Message, error) {
+	if s.Cut < 0 || s.Cut > len(s.History) || (s.Cut > 0 && (s.Summary == "" || s.Cut == len(s.History) || s.History[s.Cut].Role != "user")) {
+		return nil, errors.New("invalid summary")
+	}
+	var pending []model.Call
+	for _, m := range s.History {
+		if len(pending) > 0 {
+			if m.Role != "tool" || m.ID != pending[0].ID {
+				return nil, errors.New("invalid tool history")
+			}
+			pending = pending[1:]
+		} else {
+			if m.Role == "tool" {
+				return nil, errors.New("unexpected result")
+			}
+			pending = m.Calls
+		}
+	}
+	if s.Yielded {
+		s.Started = ""
+		*a = s
+		return nil, nil
+	}
+	var recovered []model.Message
+	for _, c := range pending {
+		status := "not started"
+		if c.ID == s.Started || s.Started == "" {
+			status = "unknown outcome"
+		}
+		m := model.Message{Role: "tool", ID: c.ID, Text: status}
+		s.History = append(s.History, m)
+		recovered = append(recovered, m)
+	}
+	s.Started = ""
+	*a = s
+	return recovered, nil
+}
+
+func (a *Session) Save(dir, root string) error {
+	if dir == "" {
+		return nil
+	}
+	a.prepareSave(root)
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		return e
 	}
@@ -73,36 +150,7 @@ func (a *Session) Restore(dir, root, id string) ([]model.Message, error) {
 	if json.Unmarshal([]byte(b), &s) != nil || s.Project != root || s.ID != id {
 		return nil, errors.New("invalid session or workspace")
 	}
-	if s.Cut < 0 || s.Cut > len(s.History) || (s.Cut > 0 && (s.Summary == "" || s.Cut == len(s.History) || s.History[s.Cut].Role != "user")) {
-		return nil, errors.New("invalid summary")
-	}
-	pending := []model.Call{}
-	for _, m := range s.History {
-		if len(pending) > 0 {
-			if m.Role != "tool" || m.ID != pending[0].ID {
-				return nil, errors.New("invalid tool history")
-			}
-			pending = pending[1:]
-		} else {
-			if m.Role == "tool" {
-				return nil, errors.New("unexpected result")
-			}
-			pending = m.Calls
-		}
-	}
-	var recovered []model.Message
-	for _, c := range pending {
-		status := "not started"
-		if c.ID == s.Started || s.Started == "" {
-			status = "unknown outcome"
-		}
-		m := model.Message{Role: "tool", ID: c.ID, Text: status}
-		s.History = append(s.History, m)
-		recovered = append(recovered, m)
-	}
-	s.Started = ""
-	*a = s
-	return recovered, nil
+	return a.applyRestored(s)
 }
 
 func archive(d, p string) (string, error) {

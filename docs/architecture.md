@@ -105,6 +105,12 @@ result, err := a.Run(ctx, "检查项目的测试入口")
 
 ## 平台接入边界
 
-SDK 和终端已分包，主模块使用公开路径 `github.com/AraceaeDai/e-agent/go`。独立示例通过本地 replace 指向仓库内的 `go/` 目录以验证未发布改动。平台适配器、事件持久化、异步审批和外部引擎管理仍在规划中。Docker 当前用于运行测试，尚未实现容器工作区。
+SDK 和终端已分包，主模块使用公开路径 `github.com/AraceaeDai/e-agent/go`。独立示例通过本地 replace 指向仓库内的 `go/` 目录以验证未发布改动。面向 `e-agent-platform` 远程 Worker 与通用任务场景，公开 `sdk` 包现已原生支持：
+
+- **无本地目录运行（`sdk.NewStateless`）**：支持注入自定义 `PromptBuilder`、内存/数据库 `SkillProvider` 与每次检查点的字节流 `SaveHook`，无需本地工作区目录。
+- **远程工作区上下文与乐观锁（`workspace.ContextFiles` / `VersionedWriter`）**：文件读写与编辑全链路传递 `context.Context`，`write_file` 支持可选 `expected_version` 乐观锁校验。
+- **跨进程审批挂起与原地续跑（`ErrApprovalYield` / `Pause` / `Snapshot` / `Continue`）**：支持在工具批次中途或步间安全让出执行槽位、导出可移植 JSON 字节快照，并在新实例恢复后从待决 `tool_call_id` 原地续跑而不跳过或重复执行已完成工具。
+- **多模态、轻量压缩与污染防护**：`model.Message` 支持多模态 `ContentPart` 与思考签名；`Agent` 支持独立轻量 `CompactModel` 与 `CompactKeepNote` 状态保留钩子；工具表强制校验合法命名、保护内置工具防覆盖，并追踪 `Untrusted` 外部输入污染态（`Tainted`）联动 `Policy.SetEnforceAll(true)` 升级审批。
+- **子 Agent 与批量扇出（`SpawnSubagent` / `BatchMap`）**：内置递归深度上限、默认只读工具隔离、污染态回传、`ParentCallID` 事件冒泡与父运行累计 Token 汇总。
 
 参阅[分日规格](tutorial/go-14-days/README.md)和[通用 Agent 平台与 Go SDK 设计](superpowers/specs/2026-12-07-agent-platform-design.md)。

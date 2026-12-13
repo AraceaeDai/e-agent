@@ -49,12 +49,14 @@ type RunSpec struct {
 	Input           string
 	Workspace       string
 	SessionRef      string
+	Snapshot        []byte
+	ContinueYielded bool
 	Config          map[string]string
 	RequireApproval bool
 	Secrets         []string
 }
 
-// Status is the terminal outcome reported by an AgentBackend.
+// Status is the outcome reported by an AgentBackend.
 type Status string
 
 const (
@@ -62,9 +64,11 @@ const (
 	Failed    Status = "failed"
 	Cancelled Status = "cancelled"
 	Unknown   Status = "unknown"
+	Yielded   Status = "yielded"
 )
 
 // IsTerminal reports whether s is one of the defined terminal run statuses.
+// Yielded is a suspended checkpoint state rather than a terminal outcome.
 func (s Status) IsTerminal() bool {
 	switch s {
 	case Completed, Failed, Cancelled, Unknown:
@@ -77,23 +81,25 @@ func (s Status) IsTerminal() bool {
 // Event is a normalized progress or lifecycle record emitted during a run.
 // Sequence starts at 1 and increases monotonically per run.
 type Event struct {
-	Version   int
-	RunID     string
-	Sequence  int
-	Kind      string
-	Timestamp time.Time
-	NativeID  string
-	Summary   string
-	Detail    string
+	Version      int
+	RunID        string
+	ParentCallID string
+	Sequence     int
+	Kind         string
+	Timestamp    time.Time
+	NativeID     string
+	Summary      string
+	Detail       string
 }
 
-// Result is the final outcome collected from a run handle.
+// Result is the final or yielded outcome collected from a run handle.
 type Result struct {
 	RunID      string
 	Status     Status
 	Summary    string
 	Error      string
 	SessionRef string
+	Snapshot   []byte
 	ExitCode   *int
 }
 
@@ -131,13 +137,13 @@ func ValidateStart(caps Capabilities, spec RunSpec) error {
 	if strings.TrimSpace(spec.RunID) == "" {
 		return fmt.Errorf("%w: run_id is required", ErrInvalidSpec)
 	}
-	if strings.TrimSpace(spec.Input) == "" {
+	if !spec.ContinueYielded && strings.TrimSpace(spec.Input) == "" {
 		return fmt.Errorf("%w: input is required", ErrInvalidSpec)
 	}
 	if spec.RequireApproval && !caps.Approval {
 		return fmt.Errorf("%w: approval required but backend cannot intercept operations before execution", ErrUnsupportedCapability)
 	}
-	if strings.TrimSpace(spec.SessionRef) != "" && !caps.Resume {
+	if (strings.TrimSpace(spec.SessionRef) != "" || len(spec.Snapshot) > 0 || spec.ContinueYielded) && !caps.Resume {
 		return fmt.Errorf("%w: session resume requested but backend does not support resume", ErrUnsupportedCapability)
 	}
 	return nil

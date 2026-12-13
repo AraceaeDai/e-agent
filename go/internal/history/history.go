@@ -43,6 +43,10 @@ func View(a *session.Session, q []model.Message) []model.Message {
 }
 
 func Compact(ctx context.Context, a *session.Session, complete model.Model, save func() error) error {
+	return CompactWithNote(ctx, a, complete, nil, save)
+}
+
+func CompactWithNote(ctx context.Context, a *session.Session, complete model.Model, keepNote func(*session.Session) string, save func() error) error {
 	cut := len(a.History) - 1
 	for cut > a.Cut && a.History[cut].Role != "user" {
 		cut--
@@ -57,7 +61,13 @@ func Compact(ctx context.Context, a *session.Session, complete model.Model, save
 	}
 	prev := *a
 	a.Cut = cut
-	a.Summary = strings.TrimSpace(m.Text)
+	summary := strings.TrimSpace(m.Text)
+	if summary != "" && keepNote != nil {
+		if note := strings.TrimSpace(keepNote(a)); note != "" {
+			summary += "\nPreserved state: " + note
+		}
+	}
+	a.Summary = summary
 	if a.Summary == "" || len(m.Calls) > 0 || len(wirefmt.Encode(View(a, a.History[:cut]))) >= len(old) {
 		*a = prev
 		return errors.New("no useful shorter summary")
