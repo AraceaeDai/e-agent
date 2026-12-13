@@ -17,13 +17,26 @@ type Call struct {
 	Fn   Function `json:"function"`
 }
 
+// ContentPart represents one block in a multimodal message (such as text or an image).
+type ContentPart struct {
+	Type      string `json:"type"`
+	Text      string `json:"text,omitempty"`
+	URL       string `json:"url,omitempty"`
+	MediaType string `json:"media_type,omitempty"`
+	Data      string `json:"data,omitempty"`
+	Cache     bool   `json:"cache,omitempty"`
+}
+
 type Message struct {
-	Usage     *Usage `json:"usage,omitempty"`
-	ID        string `json:"tool_call_id,omitempty"`
-	Calls     []Call `json:"tool_calls,omitempty"`
-	Role      string `json:"role"`
-	Text      string `json:"content"`
-	Reasoning string `json:"reasoning_content,omitempty"`
+	Usage              *Usage        `json:"usage,omitempty"`
+	ID                 string        `json:"tool_call_id,omitempty"`
+	Calls              []Call        `json:"tool_calls,omitempty"`
+	Parts              []ContentPart `json:"parts,omitempty"`
+	Role               string        `json:"role"`
+	Text               string        `json:"content"`
+	Reasoning          string        `json:"reasoning_content,omitempty"`
+	ReasoningSignature string        `json:"reasoning_signature,omitempty"`
+	Cache              bool          `json:"cache,omitempty"`
 }
 type Request struct {
 	Tools    []Args    `json:"tools,omitempty"`
@@ -46,19 +59,21 @@ type Usage struct {
 // Delta is provisional. Append tool fields independently for each Index.
 // A text-only delta has empty tool fields.
 type Delta struct {
-	Text      string `json:"text,omitempty"`
-	Reasoning string `json:"reasoning,omitempty"`
-	Index     int    `json:"index"`
-	CallID    string `json:"call_id,omitempty"`
-	Tool      string `json:"tool,omitempty"`
-	Arguments string `json:"arguments,omitempty"`
+	Text               string `json:"text,omitempty"`
+	Reasoning          string `json:"reasoning,omitempty"`
+	ReasoningSignature string `json:"reasoning_signature,omitempty"`
+	Index              int    `json:"index"`
+	CallID             string `json:"call_id,omitempty"`
+	Tool               string `json:"tool,omitempty"`
+	Arguments          string `json:"arguments,omitempty"`
 }
 
 // Stream calls emit synchronously when non-nil. Only a successful return
 // supplies a complete message suitable for persistence or tool execution.
 type Stream func(ctx context.Context, request Request, emit func(Delta)) (Message, error)
 
-// MarshalJSON keeps local accounting out of requests without changing history.
+// MarshalJSON keeps local accounting and provider-neutral cache hints out of wire requests
+// without mutating caller history.
 func (q Request) MarshalJSON() ([]byte, error) {
 	type wire Request
 	if q.Messages != nil {
@@ -66,6 +81,9 @@ func (q Request) MarshalJSON() ([]byte, error) {
 		copy(msgs, q.Messages)
 		for i := range msgs {
 			msgs[i].Usage = nil
+			msgs[i].Parts = nil
+			msgs[i].ReasoningSignature = ""
+			msgs[i].Cache = false
 		}
 		q.Messages = msgs
 	}

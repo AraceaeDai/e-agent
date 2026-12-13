@@ -17,7 +17,7 @@ func Register(r tool.Registry, ws workspace.Workspace) {
 		"timeout_sec": tool.Args{"type": "integer"},
 	}
 	s["required"] = []any{"argv"}
-	r.Add("run_command", tool.Tool{Source: ws.Source(), Description: "Run argv in workspace", Schema: s, Risk: true, Run: func(ctx context.Context, p tool.Args) (string, error) {
+	_ = r.AddBuiltin("run_command", tool.Tool{Source: ws.Source(), Description: "Run argv in workspace", Schema: s, Risk: true, Run: func(ctx context.Context, p tool.Args) (string, error) {
 		var args []string
 		for _, v := range p["argv"].([]any) {
 			args = append(args, v.(string))

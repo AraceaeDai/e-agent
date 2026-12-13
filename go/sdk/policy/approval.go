@@ -8,6 +8,32 @@ import (
 	"sync"
 )
 
+// ErrYield signals that an approval decision cannot complete synchronously in the
+// current worker and the run should checkpoint and yield its execution slot.
+var ErrYield = errors.New("approval yielded")
+
+// DenialError carries a user- or policy-supplied denial message back to the model.
+type DenialError struct {
+	Reason string
+}
+
+func (e *DenialError) Error() string {
+	if strings.TrimSpace(e.Reason) == "" {
+		return "denied"
+	}
+	return "denied: " + strings.TrimSpace(e.Reason)
+}
+
+// DenyWithReason constructs a DenialError whose reason is surfaced in the tool result.
+func DenyWithReason(reason string) error {
+	return &DenialError{Reason: reason}
+}
+
+// IsYield reports whether err requests yielding the current tool batch.
+func IsYield(err error) bool {
+	return errors.Is(err, ErrYield)
+}
+
 // Approve receives a description of a proposed operation.
 type Approve = func(string) bool
 
@@ -19,13 +45,16 @@ func Check(approve Approve, detail string) error {
 	return nil
 }
 
-// Request describes a risky tool invocation awaiting approval.
+// Request describes a tool invocation evaluated by Policy and Approver.
 type Request struct {
+	CallID  string
 	Tool    string
 	Source  string
 	Args    map[string]any
 	Preview string
 	Detail  string
+	Risk    bool
+	Tainted bool
 }
 
 // EffectiveDetail returns Detail when set, or builds a human-readable fallback
@@ -80,7 +109,8 @@ func (d Decision) String() string {
 }
 
 // Approver decides whether to allow a structured approval request.
-// Implementations should respect ctx cancellation.
+// Implementations should respect ctx cancellation and may return ErrYield or
+// DenyWithReason to suspend the run or pass feedback to the model.
 type Approver = func(context.Context, Request) (Decision, error)
 
 // RuleEffect indicates whether a policy rule allows, denies, or defers to approval.
@@ -118,6 +148,7 @@ type Rule func(Request) RuleEffect
 type Policy struct {
 	mu             sync.Mutex
 	rules          []Rule
+	enforceAll     bool
 	sessionAllowed map[string]bool
 	sessionScopes  map[string]bool
 }
@@ -130,6 +161,28 @@ func NewPolicy(rules ...Rule) *Policy {
 	}
 	p.AddRule(rules...)
 	return p
+}
+
+// SetEnforceAll controls whether non-risky tools (Risk == false) must also pass
+// full interactive/Approver checks when no RuleAllow matches. Explicit RuleDeny
+// rules always apply to every tool regardless of EnforceAll.
+func (p *Policy) SetEnforceAll(enforce bool) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.enforceAll = enforce
+	p.mu.Unlock()
+}
+
+// EnforceAll reports whether full policy and Approver checks apply to all tools.
+func (p *Policy) EnforceAll() bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.enforceAll
 }
 
 // AddRule appends one or more rules to the policy.

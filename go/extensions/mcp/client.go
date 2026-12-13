@@ -110,7 +110,7 @@ func discover(ctx context.Context, r tool.Registry, name string, send rpc) error
 				return errors.New("duplicate " + key)
 			}
 			desc, _ := t["description"].(string)
-			e = batch.Add(key, tool.Tool{Source: name, Description: desc, Schema: s, Risk: true, Run: func(ctx context.Context, args tool.Args) (string, error) {
+			e = batch.Add(key, tool.Tool{Source: name, Description: desc, Schema: s, Risk: true, Untrusted: true, Run: func(ctx context.Context, args tool.Args) (string, error) {
 				v, e := send(ctx, "tools/call", tool.Args{"name": n, "arguments": args})
 				if e != nil {
 					return "", e

@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/AraceaeDai/e-agent/go/sdk/event"
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
 )
 
 func (a *Agent) emit(e event.Event) {
@@ -24,4 +25,52 @@ func (a *Agent) emit(e event.Event) {
 	if a.OnEvent != nil {
 		a.OnEvent(e)
 	}
+}
+
+func (a *Agent) resetUsage() {
+	a.usageMu.Lock()
+	a.usage = model.Usage{}
+	a.usageMu.Unlock()
+}
+
+func (a *Agent) addUsage(u model.Usage) {
+	a.usageMu.Lock()
+	a.usage.InputTokens += u.InputTokens
+	a.usage.OutputTokens += u.OutputTokens
+	a.usage.TotalTokens += u.TotalTokens
+	a.usage.CachedTokens += u.CachedTokens
+	a.usage.ReasoningTokens += u.ReasoningTokens
+	a.usageMu.Unlock()
+}
+
+func (a *Agent) totalUsage() model.Usage {
+	a.usageMu.Lock()
+	defer a.usageMu.Unlock()
+	return a.usage
+}
+
+func (a *Agent) setCallMeta(callID string, meta map[string]string) {
+	if callID == "" || len(meta) == 0 {
+		return
+	}
+	a.metaMu.Lock()
+	if a.callMeta == nil {
+		a.callMeta = make(map[string]map[string]string)
+	}
+	a.callMeta[callID] = meta
+	a.metaMu.Unlock()
+}
+
+func (a *Agent) popCallMeta(callID string) map[string]string {
+	if callID == "" {
+		return nil
+	}
+	a.metaMu.Lock()
+	defer a.metaMu.Unlock()
+	if a.callMeta == nil {
+		return nil
+	}
+	m := a.callMeta[callID]
+	delete(a.callMeta, callID)
+	return m
 }

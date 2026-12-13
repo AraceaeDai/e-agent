@@ -14,6 +14,7 @@ var (
 	ErrBusy       = errors.New("agent already running")
 	ErrNotRunning = errors.New("agent is not accepting input")
 	ErrPending    = errors.New("drain pending inputs before starting another run")
+	ErrNotYielded = errors.New("agent has no yielded batch or state to continue")
 )
 
 const (
@@ -25,6 +26,7 @@ type controlState struct {
 	mu               sync.Mutex
 	cancel           context.CancelFunc
 	accepting        bool
+	pausing          bool
 	steering, follow []string
 	// Only the run goroutine stages a prefix and acknowledges it after saving.
 	staged int
@@ -42,6 +44,7 @@ func (c *controlState) begin(ctx context.Context) (context.Context, error) {
 	}
 	ctx, c.cancel = context.WithCancel(ctx)
 	c.accepting = true
+	c.pausing = false
 	return ctx, nil
 }
 
@@ -57,6 +60,7 @@ func (c *controlState) end() {
 	c.cancel()
 	c.cancel = nil
 	c.accepting = false
+	c.pausing = false
 }
 
 // Cancel requests cancellation once. The run owns cleanup and its terminal event.
@@ -68,7 +72,31 @@ func (a *Agent) Cancel() bool {
 		return false
 	}
 	c.accepting = false
+	c.pausing = false
 	c.cancel()
+	return true
+}
+
+// Pause requests a clean checkpoint yield at the next safe tool or turn boundary
+// without canceling in-flight operations. The run finishes with Status == Yielded.
+func (a *Agent) Pause() bool {
+	c := &a.control
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.accepting {
+		return false
+	}
+	c.pausing = true
+	return true
+}
+
+func (c *controlState) consumePause() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.pausing {
+		return false
+	}
+	c.pausing = false
 	return true
 }
 

@@ -17,7 +17,7 @@ import (
 
 const (
 	defaultName        = "e-agent-native"
-	defaultVersion     = "0.1.0"
+	defaultVersion     = "0.2.0"
 	defaultEventBuffer = 256
 )
 
@@ -35,6 +35,8 @@ type Config struct {
 	Version         string
 	Factory         Factory
 	SessionDir      string
+	EnableSnapshots bool
+	Approver        sdk.Approver
 	ApprovalHandler func(detail string) bool
 	EventBuffer     int
 }
@@ -62,13 +64,14 @@ func (a *Adapter) Name() string    { return a.cfg.Name }
 func (a *Adapter) Version() string { return a.cfg.Version }
 
 // Capabilities declares the native SDK adapter's capabilities for its current
-// configuration. Resume requires SessionDir; Approval requires ApprovalHandler.
+// configuration. Resume is enabled by either SessionDir or EnableSnapshots;
+// Approval is enabled by either Approver or ApprovalHandler.
 func (a *Adapter) Capabilities() backend.Capabilities {
 	return backend.Capabilities{
 		Streaming: true,
 		Cancel:    true,
-		Approval:  a.cfg.ApprovalHandler != nil,
-		Resume:    strings.TrimSpace(a.cfg.SessionDir) != "",
+		Approval:  a.cfg.Approver != nil || a.cfg.ApprovalHandler != nil,
+		Resume:    strings.TrimSpace(a.cfg.SessionDir) != "" || a.cfg.EnableSnapshots,
 		Reconnect: false,
 		FileDiff:  true,
 	}
@@ -93,13 +96,20 @@ func (a *Adapter) Start(ctx context.Context, spec backend.RunSpec) (backend.Hand
 		return nil, errors.New("native: agent factory returned nil agent")
 	}
 
-	if caps.Resume {
+	if strings.TrimSpace(a.cfg.SessionDir) != "" {
 		agent.Dir = a.cfg.SessionDir
 	}
-	if caps.Approval {
+	if a.cfg.Approver != nil {
+		agent.Approver = a.cfg.Approver
+	}
+	if a.cfg.ApprovalHandler != nil {
 		agent.Approve = a.cfg.ApprovalHandler
 	}
-	if strings.TrimSpace(spec.SessionRef) != "" {
+	if len(spec.Snapshot) > 0 {
+		if _, err := agent.RestoreSnapshot(spec.Snapshot); err != nil {
+			return nil, fmt.Errorf("native: restore snapshot: %w", err)
+		}
+	} else if strings.TrimSpace(spec.SessionRef) != "" {
 		if _, err := agent.Resume(spec.SessionRef); err != nil {
 			return nil, fmt.Errorf("native: resume session %q: %w", spec.SessionRef, err)
 		}
@@ -143,8 +153,18 @@ func (a *Adapter) Start(ctx context.Context, spec backend.RunSpec) (backend.Hand
 		defer close(h.done)
 		defer close(h.events)
 
-		sdkRes, runErr := agent.Run(runCtx, spec.Input)
-		h.result = mapResult(spec.RunID, caps.Resume, sdkRes, runErr, secrets)
+		var sdkRes sdk.Result
+		var runErr error
+		if spec.ContinueYielded {
+			sdkRes, runErr = agent.Continue(runCtx)
+		} else {
+			sdkRes, runErr = agent.Run(runCtx, spec.Input)
+		}
+		var snap []byte
+		if a.cfg.EnableSnapshots || len(spec.Snapshot) > 0 {
+			snap, _ = agent.Snapshot()
+		}
+		h.result = mapResult(spec.RunID, caps.Resume, sdkRes, runErr, snap, secrets)
 	}()
 
 	return h, nil
@@ -215,14 +235,15 @@ func translateEvent(runID string, seq int, e event.Event, secrets []string) back
 
 	summary, detail := summarizeEvent(e)
 	be := backend.Event{
-		Version:   version,
-		RunID:     runID,
-		Sequence:  seq,
-		Kind:      string(e.Kind),
-		Timestamp: ts,
-		NativeID:  nativeID,
-		Summary:   summary,
-		Detail:    detail,
+		Version:      version,
+		RunID:        runID,
+		ParentCallID: e.ParentCallID,
+		Sequence:     seq,
+		Kind:         string(e.Kind),
+		Timestamp:    ts,
+		NativeID:     nativeID,
+		Summary:      summary,
+		Detail:       detail,
 	}
 	return backend.RedactEvent(be, secrets...)
 }
@@ -234,6 +255,9 @@ func summarizeEvent(e event.Event) (summary, detail string) {
 	case event.ModelDelta:
 		if e.Delta.Text != "" {
 			return e.Delta.Text, ""
+		}
+		if e.Delta.Reasoning != "" {
+			return e.Delta.Reasoning, ""
 		}
 		if e.Delta.Tool != "" {
 			return "tool delta " + e.Delta.Tool, e.Delta.Arguments
@@ -253,6 +277,8 @@ func summarizeEvent(e event.Event) (summary, detail string) {
 		return "compact requested", e.Text
 	case event.Warning:
 		return "warning", e.Text
+	case event.RunYielded:
+		return "run yielded", e.Text
 	case event.RunFinished:
 		if e.Error != "" {
 			return "run finished: " + string(e.Status), e.Error
@@ -263,10 +289,11 @@ func summarizeEvent(e event.Event) (summary, detail string) {
 	}
 }
 
-func mapResult(runID string, persistSession bool, sdkRes sdk.Result, runErr error, secrets []string) backend.Result {
+func mapResult(runID string, persistSession bool, sdkRes sdk.Result, runErr error, snap []byte, secrets []string) backend.Result {
 	res := backend.Result{
-		RunID:   runID,
-		Summary: sdkRes.Text,
+		RunID:    runID,
+		Summary:  sdkRes.Text,
+		Snapshot: snap,
 	}
 	if persistSession && sdkRes.SessionID != "" {
 		res.SessionRef = sdkRes.SessionID
@@ -280,6 +307,11 @@ func mapResult(runID string, persistSession bool, sdkRes sdk.Result, runErr erro
 	case errors.Is(runErr, ErrOutcomeUnknown):
 		res.Status = backend.Unknown
 		res.Error = runErr.Error()
+	case sdkRes.Status == sdk.Yielded || errors.Is(runErr, sdk.ErrYield):
+		res.Status = backend.Yielded
+		if runErr != nil {
+			res.Error = runErr.Error()
+		}
 	case sdkRes.Status == sdk.Completed && runErr == nil:
 		res.Status = backend.Completed
 	case sdkRes.Status == sdk.Cancelled:
