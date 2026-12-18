@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +53,60 @@ func TestRunArgsVersionAndFlagErrors(t *testing.T) {
 	code = RunArgs([]string{"--no-such-flag"}, strings.NewReader(""), &out)
 	if code == 0 {
 		t.Fatalf("expected non-zero exit code for unknown flag, got 0 (out=%q)", out.String())
+	}
+}
+
+func TestVersionString(t *testing.T) {
+	tests := []struct {
+		name       string
+		configured string
+		bi         *debug.BuildInfo
+		want       string
+	}{
+		{
+			name:       "ldflags overrides build info",
+			configured: "v0.1.0",
+			bi:         &debug.BuildInfo{Main: debug.Module{Version: "v0.0.1"}},
+			want:       "v0.1.0",
+		},
+		{
+			name:       "dev falls back to build info module version",
+			configured: "dev",
+			bi:         &debug.BuildInfo{Main: debug.Module{Version: "v0.2.0"}},
+			want:       "v0.2.0",
+		},
+		{
+			name:       "dev with devel build info stays dev",
+			configured: "dev",
+			bi:         &debug.BuildInfo{Main: debug.Module{Version: "(devel)"}},
+			want:       "dev",
+		},
+		{
+			name:       "dev with empty build info stays dev",
+			configured: "dev",
+			bi:         &debug.BuildInfo{Main: debug.Module{Version: ""}},
+			want:       "dev",
+		},
+		{
+			name:       "dev with nil build info stays dev",
+			configured: "dev",
+			bi:         nil,
+			want:       "dev",
+		},
+		{
+			name:       "empty configured with nil build info stays dev",
+			configured: "",
+			bi:         nil,
+			want:       "dev",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := versionString(tc.configured, tc.bi); got != tc.want {
+				t.Fatalf("versionString(%q, %+v) = %q, want %q", tc.configured, tc.bi, got, tc.want)
+			}
+		})
 	}
 }
 

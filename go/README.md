@@ -10,7 +10,22 @@
 
 ## 启动
 
-在 PowerShell 中运行以下命令。提前通过本地环境提供 OPENAI_API_KEY。OPENAI_BASE_URL 可选，默认使用 OpenAI 的 /v1 地址。模型须支持 Chat Completions 工具调用。
+可以直接通过仓库脚本一键安装预编译二进制（支持 macOS / Linux / Windows，自动校验 SHA256），或使用 Go 工具链安装：
+
+```sh
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/AraceaeDai/e-agent/main/scripts/install.sh | sh
+
+# 或使用 Go 1.25.0+
+go install github.com/AraceaeDai/e-agent/go/cmd/eagent@latest
+```
+
+```powershell
+# Windows PowerShell
+powershell -c "irm https://raw.githubusercontent.com/AraceaeDai/e-agent/main/scripts/install.ps1 | iex"
+```
+
+如需从本地源码构建运行，在 PowerShell 中执行以下命令。提前通过本地环境提供 OPENAI_API_KEY。OPENAI_BASE_URL 可选，默认使用 OpenAI 的 /v1 地址。模型须支持 Chat Completions 工具调用。
 
 ```powershell
 $env:OPENAI_MODEL = "<模型名>"
@@ -35,6 +50,7 @@ go build -o "$env:TEMP/eagent.exe" ./cmd/eagent
 | `--reasoning <mode>` | 覆盖推理思考模式（`enabled`、`disabled`、`low`、`medium`、`high`） |
 | `--stream` | 启用流式响应（等效于 `EAGENT_STREAM=1`） |
 | `--plain` | 强制使用逐行控制台模式（等效于 `EAGENT_PLAIN=1`） |
+| `--version` | 打印版本号并退出 |
 
 ## 交互终端
 

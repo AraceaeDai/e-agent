@@ -42,3 +42,14 @@ go test -race ./...
 修改 SDK 后，在 `examples/sdk/` 下执行 `go run .`。修改部署配置后，在仓库根目录执行 PowerShell 脚本 `./scripts/test-docker.ps1`，详见[容器说明](deploy/docker/README.md)。
 
 从自己的分支提交 PR，说明改动原因、验证结果和未覆盖的情况。终端交互变化可附脱敏截图。纯文档改动请核对链接和示例命令。
+
+## 发布版本
+
+向 `main` 推送语义化版本 tag（例如 `v0.1.0`）会触发 [.github/workflows/release.yml](.github/workflows/release.yml)，自动完成静态检查与竞态测试，并调用 [scripts/build-release.sh](scripts/build-release.sh) 构建 Linux / macOS / Windows (`amd64`/`arm64`) 压缩包及 `checksums.txt`，发布到 GitHub Releases。
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+由于 Go 主模块位于子目录 `go/`，若同时希望外部通过 `go get github.com/AraceaeDai/e-agent/go@v0.1.0` 或 `go install ...@v0.1.0` 引用相同版本，可在同一提交上补打并推送子模块 tag（例如 `git tag go/v0.1.0 && git push origin go/v0.1.0`）。

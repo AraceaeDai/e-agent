@@ -22,6 +22,11 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache-dependency-path: go/go.sum
+      - name: Check shell scripts
+        working-directory: .
+        run: |
+          sh -n scripts/install.sh
+          bash -n scripts/build-release.sh
       - name: Check formatting
         run: |
           files=$(gofmt -l . ../examples/sdk)
