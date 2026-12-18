@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +31,29 @@ import (
 
 // Version is the CLI version string and may be overridden at build time via -ldflags.
 var Version = "dev"
+
+func resolvedVersion() string {
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return versionString(Version, nil)
+	}
+	return versionString(Version, bi)
+}
+
+func versionString(configured string, bi *debug.BuildInfo) string {
+	if v := strings.TrimSpace(configured); v != "" && v != "dev" {
+		return v
+	}
+	if bi != nil {
+		if v := strings.TrimSpace(bi.Main.Version); v != "" && v != "(devel)" {
+			return v
+		}
+	}
+	if v := strings.TrimSpace(configured); v != "" {
+		return v
+	}
+	return "dev"
+}
 
 func Run(in io.Reader, out io.Writer) {
 	RunArgs(nil, in, out)
@@ -72,7 +96,7 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 		return 2
 	}
 	if showVersion {
-		fmt.Fprintln(out, Version)
+		fmt.Fprintln(out, resolvedVersion())
 		return 0
 	}
 

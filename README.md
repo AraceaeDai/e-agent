@@ -23,9 +23,35 @@ go test -count=1 -v -run '^TestRepair$' ./sdk
 
 只在可信目录运行。文件内容可能发送给模型，命令和 MCP 服务拥有当前进程的权限。使用前请阅读[安全说明](SECURITY.md)。
 
-### 本地运行
+### 一键安装
 
-先在环境中设置 `OPENAI_API_KEY` 和 `OPENAI_MODEL`。如需使用兼容 Chat Completions 的其他服务，设置 `OPENAI_BASE_URL`。从仓库根目录执行以下命令。
+安装脚本会从 GitHub Releases 下载对应系统与架构（Linux / macOS / Windows，`amd64` / `arm64`）的二进制压缩包，并强制校验 `checksums.txt` 中的 SHA256 摘要。
+
+- **macOS / Linux**：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/AraceaeDai/e-agent/main/scripts/install.sh | sh
+```
+
+- **Windows (PowerShell)**：
+
+```powershell
+powershell -c "irm https://raw.githubusercontent.com/AraceaeDai/e-agent/main/scripts/install.ps1 | iex"
+```
+
+- **使用 Go 工具链安装（需 Go 1.25.0+）**：
+
+```sh
+go install github.com/AraceaeDai/e-agent/go/cmd/eagent@latest
+```
+
+安装完成后可运行 `eagent --version` 验证版本；如需指定版本，可在执行前设置 `EAGENT_VERSION=v0.1.0`（PowerShell 中设置 `$env:EAGENT_VERSION = "v0.1.0"`）；如需卸载，可传入 `--uninstall`（[install.sh](scripts/install.sh)）或 `-Uninstall`（[install.ps1](scripts/install.ps1)），卸载不会删除会话与配置目录。
+
+使用前先在环境中设置 `OPENAI_API_KEY` 和 `OPENAI_MODEL`（兼容 Chat Completions 的其他服务可设置 `OPENAI_BASE_URL`），然后在目标项目目录运行 `eagent`。输入 `/help` 查看命令，`/sessions` 查看会话，`/exit` 退出；这些本地命令无需模型密钥。
+
+### 从源码运行
+
+从仓库根目录执行以下命令从源码编译并运行：
 
 ```sh
 cd go
@@ -35,8 +61,6 @@ cd ..
 ```
 
 Windows PowerShell 用户可按[本地构建说明](go/README.md)生成 `eagent.exe`。启动目录就是工作区。开发 e-agent 本身时，从仓库根目录启动即可加载[项目指引](AGENTS.md)。
-
-输入 `/help` 查看命令，`/sessions` 查看会话，`/exit` 退出。这些本地命令无需模型密钥。
 
 ### Docker 运行
 
