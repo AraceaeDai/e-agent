@@ -71,6 +71,7 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 		reasoning     string
 		stream        bool
 		plain         bool
+		inline        bool
 		allowReadOnly bool
 		planMode      bool
 		jsonOutput    bool
@@ -84,6 +85,7 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 	fs.StringVar(&reasoning, "reasoning", "", "override reasoning mode (enabled, disabled, low, medium, high)")
 	fs.BoolVar(&stream, "stream", false, "enable streaming model responses")
 	fs.BoolVar(&plain, "plain", false, "force line-by-line console mode")
+	fs.BoolVar(&inline, "inline", false, "use inline TUI viewport with native terminal scrollback")
 	fs.BoolVar(&allowReadOnly, "allow-readonly", false, "auto-allow safe read-only commands")
 	fs.BoolVar(&planMode, "plan", false, "start in read-only plan mode")
 	fs.BoolVar(&jsonOutput, "json", false, "emit newline-delimited JSON events (requires --prompt)")
@@ -239,12 +241,14 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 		return runSingleShot(a, prompt, out)
 	}
 
+	useInline := inline || os.Getenv("EAGENT_INLINE") == "1"
 	rtCfg := &runtimeConfig{
 		buildPolicy: buildPolicy,
 		modelName:   effectiveModel,
 		reasoning:   reasoning,
 		useStream:   useStream,
 		planMode:    planMode,
+		inline:      useInline,
 	}
 	replWithConfig(a, in, out, plain, rtCfg)
 	return 0
@@ -307,6 +311,7 @@ func replWithConfig(a *sdk.Agent, in io.Reader, out io.Writer, forcePlain bool, 
 			opts = tui.Options{
 				Plan:        cfg.planMode,
 				Stream:      cfg.useStream,
+				Inline:      cfg.inline,
 				Model:       cfg.modelName,
 				Reasoning:   cfg.reasoning,
 				BuildPolicy: cfg.buildPolicy,

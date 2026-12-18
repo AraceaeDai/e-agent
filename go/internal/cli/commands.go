@@ -19,6 +19,7 @@ type runtimeConfig struct {
 	reasoning   string
 	useStream   bool
 	planMode    bool
+	inline      bool
 }
 
 func resume(a *sdk.Agent, id string) string {
