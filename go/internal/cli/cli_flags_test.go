@@ -862,3 +862,21 @@ func TestRunArgsProjectMCPJsonAndReadSkillTool(t *testing.T) {
 		t.Fatalf("unexpected read_skill result: %q", skillResult)
 	}
 }
+
+func TestRunArgsInlineFlagAndRedirectedFallback(t *testing.T) {
+	setTestConfigDir(t)
+	var out bytes.Buffer
+	if code := RunArgs([]string{"--help"}, strings.NewReader(""), &out); code != 0 || !strings.Contains(out.String(), "-inline") {
+		t.Fatalf("expected -inline in --help output, code=%d out=%q", code, out.String())
+	}
+
+	out.Reset()
+	t.Setenv("EAGENT_INLINE", "1")
+	code := RunArgs([]string{"--dir", t.TempDir(), "--inline"}, strings.NewReader("/help\n/exit\n"), &out)
+	if code != 0 {
+		t.Fatalf("expected redirected --inline session to stay in line mode and exit 0, got %d (out=%q)", code, out.String())
+	}
+	if !strings.Contains(out.String(), "/plan") || strings.Contains(out.String(), "\x1b[?1049h") {
+		t.Fatalf("expected plain line output without alt-screen escape, got:\n%s", out.String())
+	}
+}

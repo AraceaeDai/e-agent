@@ -49,32 +49,35 @@ go build -o "$env:TEMP/eagent.exe" ./cmd/eagent
 | `--allow-readonly` | 在构建模式下自动放行严格安全的只读命令（如 `go test`、`git status`、`ls`、`rg`） |
 | `--reasoning <mode>` | 覆盖推理思考模式（`enabled`、`disabled`、`low`、`medium`、`high`） |
 | `--stream` | 启用流式响应（等效于 `EAGENT_STREAM=1`） |
+| `--inline` | 启用内联滚动视口并输出至终端原生 scrollback（等效于 `EAGENT_INLINE=1`） |
 | `--plain` | 强制使用逐行控制台模式（等效于 `EAGENT_PLAIN=1`） |
 | `--version` | 打印版本号并退出 |
 
 ## 交互终端
 
-在交互终端中启动时默认全屏显示。输入或输出重定向时使用逐行模式。设置 `EAGENT_PLAIN=1` 或 `--plain` 可手动切回逐行模式。
+在交互终端中启动时默认全屏显示；传入 `--inline` 或设置 `EAGENT_INLINE=1`（或在会话内输入 `/inline`）可切换至内联滚动模式，保留终端原生滚轮和文本复制，并通过 `Ctrl+T` 随时切换全屏完整记录。输入或输出重定向时使用逐行模式。设置 `EAGENT_PLAIN=1` 或 `--plain` 可手动切回逐行模式。
 
 | 操作 | 按键 |
 | --- | --- |
-| 发送、换行 | Enter、Alt+Enter |
+| 发送、换行 | Enter、Alt+Enter（粘贴多行或制表符自动保护，不误触发送或排队） |
 | 搜索命令 | 输入 `/`（含内置命令与 `.agents/commands/*.md` 模板），方向键选择，Enter 确认 |
 | 引用项目文件 | 输入 `@` 触发工作区文件模糊补全，↑↓ 选择，Tab 或 Enter 插入路径，Esc 关闭列表 |
 | 切换 Plan / Build | 空闲时按 Shift+Tab，或执行 `/plan`、`/build` |
-| 切换模型 | `/model <name>`，同步更新客户端与默认上下文窗口 |
+| 切换模型 | 执行 `/model` 打开可筛选的模型选择器（或输入 `/model <name>` 直接切换），同步更新客户端与默认上下文窗口 |
+| 选择技能 | 执行 `/skills` 打开可筛选的技能选择器，或使用 `/skill <name>` |
 | 切换会话 | `/sessions`，可按会话编号或摘要筛选 |
-| 查看工具详情 | Ctrl+O 展开或折叠 |
-| 回看消息 | 鼠标滚轮或 PgUp、PgDn |
-| 运行中补充指令、排队 | Enter、Tab |
-| 工具审批 | 默认拒绝。`y` 允许一次，`a` 本会话按作用域允许，`n`/Esc 拒绝，←→ 选择后 Enter 确认 |
+| 切换视口与完整记录 | `/inline`、`/fullscreen`，内联模式下按 `Ctrl+T` 打开或退出全屏完整记录 |
+| 查看思考与工具详情 | Ctrl+O 展开或折叠（默认折叠思考摘要、彩色 Diff 统计及连续只读探索工具） |
+| 回看消息 | 全屏或 `Ctrl+T` 记录视图使用鼠标滚轮或 PgUp、PgDn；内联模式使用终端原生滚轮 |
+| 运行中补充指令、排队 | Enter、Tab（排队内容实时显示在输入框上方） |
+| 工具审批 | 默认拒绝。`y` 允许一次，`a` 本会话按作用域允许，`n`/Esc 拒绝，←→ 选择后 Enter 确认（审批弹窗支持 Diff 着色且屏蔽粘贴误确认） |
 | 中断任务 | Ctrl+C。空闲时按 Ctrl+C 退出 |
 
-底部显示模型名（只读规划模式下附带 `[Plan 只读]` 标记）、服务端报告的本轮 token 用量（含非零的提示词缓存 `缓存` 与推理 `思考` token 统计）以及最近一次请求的上下文占用估算。工具结果可以展开查看。命令记录属于会话，可能来自上一轮。
+运行期间状态区会显示动态旋转进度、当前阶段（思考/回复/工具名/审批）与已用耗时；底部显示模型名（只读规划模式下附带 `[Plan 只读]` 标记）、服务端报告的本轮 token 用量（含非零的提示词缓存 `缓存` 与推理 `思考` token 统计）以及最近一次请求的上下文占用估算。工具结果和推理过程可以展开查看。命令记录属于会话，可能来自上一轮。
 
 ## 流式响应和运行控制
 
-默认使用普通请求。若服务支持 Chat Completions SSE 和 `stream_options.include_usage`，启动时传入 `--stream` 或设置 `$env:EAGENT_STREAM = "1"`。终端逐段显示文本，有用量时显示服务报告的 token 数（含 `cached` 与 `reasoning` 细分计数）。断流时本次未完成的回复不会进入历史，也不会执行其中的工具。
+默认使用普通请求。若服务支持 Chat Completions SSE 和 `stream_options.include_usage`，启动时传入 `--stream` 或设置 `$env:EAGENT_STREAM = "1"`。终端按换行稳态提交增量 Markdown 文本与推理思考内容，有用量时显示服务报告的 token 数（含 `cached` 与 `reasoning` 细分计数）。断流时本次未完成的回复不会进入历史，也不会执行其中的工具。
 
 在交互终端运行任务时，可以输入以下命令。
 
@@ -94,7 +97,7 @@ go build -o "$env:TEMP/eagent.exe" ./cmd/eagent
 
 会话以明文 JSON 保存在用户配置目录下的 eagent 子目录。不要并发修改同一会话或文件。终端分别显示模型回答与实测命令结果，请核对运行的是目标测试。
 
-可选环境变量包括 `EAGENT_WINDOW`、`EAGENT_REASONING`、`EAGENT_STREAM`、`EAGENT_MCP` 和 `EAGENT_PLUGIN`。配置示例与逐日验收见[分日规格](../docs/tutorial/go-14-days/README.md)。
+可选环境变量包括 `EAGENT_WINDOW`、`EAGENT_REASONING`、`EAGENT_STREAM`、`EAGENT_INLINE`、`EAGENT_MCP` 和 `EAGENT_PLUGIN`。配置示例与逐日验收见[分日规格](../docs/tutorial/go-14-days/README.md)。
 
 ## 在 Docker 中运行原生测试
 

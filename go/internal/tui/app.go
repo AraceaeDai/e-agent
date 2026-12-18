@@ -3,12 +3,12 @@ package tui
 
 import (
 	"context"
-	"errors"
 	"io"
 	"os"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
@@ -18,7 +18,6 @@ import (
 	"github.com/AraceaeDai/e-agent/go/sdk"
 	sdkmodel "github.com/AraceaeDai/e-agent/go/sdk/model"
 	"github.com/AraceaeDai/e-agent/go/sdk/policy"
-	"github.com/AraceaeDai/e-agent/go/sdk/session"
 	localws "github.com/AraceaeDai/e-agent/go/workspace/local"
 )
 
@@ -26,17 +25,16 @@ import (
 type Options struct {
 	Plan        bool
 	Stream      bool
+	Inline      bool
 	Model       string
 	Reasoning   string
 	BuildPolicy *policy.Policy
 }
 
-type item struct {
-	cache                         *renderedItem
-	label, body, args, id, detail string
-	done                          bool
-}
 type choice struct{ cmd, hint string }
+
+type tickMsg time.Time
+
 type model struct {
 	agent                                  *sdk.Agent
 	local                                  func(string) string
@@ -54,11 +52,19 @@ type model struct {
 	filesLoaded                            bool
 	atDismissed                            string
 	width, height                          int
-	offset, selected, live                 int
+	offset, selected, live, liveReasoning  int
 	estimate, window, tokens               int
 	cached, reasoning                      int
 	busy, expanded, cancelling, ownsPolicy bool
 	planMode, useStream                    bool
+	inline, transcriptOverlay              bool
+	pendingInlineFlush                     bool
+	flushedCount                           int
+	busySince                              time.Time
+	tickFrame                              int
+	statusStage                            string
+	pendingQueue                           []queuedEntry
+	pane                                   bottomPane
 	reasoningMode                          string
 	buildPolicy                            *policy.Policy
 	ask                                    *approval
@@ -103,9 +109,11 @@ func newModelWithOptions(a *sdk.Agent, local func(string) string, opts Options) 
 		editor:        ed,
 		histIdx:       -1,
 		live:          -1,
+		liveReasoning: -1,
 		root:          a.Root,
 		name:          name,
 		useStream:     opts.Stream || a.Stream != nil,
+		inline:        opts.Inline,
 		reasoningMode: opts.Reasoning,
 	}
 	if a.Policy == nil {
@@ -135,9 +143,11 @@ func newModelWithOptions(a *sdk.Agent, local func(string) string, opts Options) 
 		{"/plan", "只读规划模式"},
 		{"/build", "读写构建模式"},
 		{"/model ", "切换模型"},
-		{"/skills", "查看技能"},
-		{"/skill ", "选择技能"},
+		{"/skills", "选择技能"},
+		{"/skill ", "启用技能"},
 		{"/compact", "压缩历史"},
+		{"/inline", "内联滚动模式"},
+		{"/fullscreen", "全屏视图模式"},
 		{"/resume ", "按 ID 恢复"},
 		{"/help", "操作说明"},
 		{"/exit", "退出"},
@@ -159,6 +169,14 @@ func newModelWithOptions(a *sdk.Agent, local func(string) string, opts Options) 
 	}
 	m.resize(80, 24)
 	return m
+}
+
+func tickCmd(busy bool) tea.Cmd {
+	d := 300 * time.Millisecond
+	if busy {
+		d = 120 * time.Millisecond
+	}
+	return tea.Tick(d, func(t time.Time) tea.Msg { return tickMsg(t) })
 }
 
 // SetPlanMode toggles read-only plan mode vs build mode while preserving the underlying build policy.
@@ -210,11 +228,22 @@ func (m *model) resize(w, h int) {
 	}
 	m.editor.SetHeight(min(4, max(1, h-9), max(1, rows)))
 }
-func (m *model) Init() tea.Cmd          { return m.editor.Focus() }
-func (m *model) add(label, body string) { m.items = append(m.items, item{label: label, body: body}) }
+
+func (m *model) Init() tea.Cmd {
+	return tea.Batch(m.editor.Focus(), tickCmd(false))
+}
+
+func (m *model) add(label, body string) {
+	m.items = append(m.items, item{kind: cellMessage, label: label, body: body, done: true})
+}
+
+func (m *model) addLive(kind cellKind, label, parentID string) int {
+	m.items = append(m.items, item{kind: kind, label: label, parentID: parentID, done: false})
+	return len(m.items) - 1
+}
 
 func (m *model) atChoices() []choice {
-	if m.busy || m.ask != nil || m.sessions != nil || m.histIdx >= 0 {
+	if m.busy || m.ask != nil || m.sessions != nil || !m.pane.empty() || m.histIdx >= 0 {
 		return nil
 	}
 	s := m.editor.Value()
@@ -239,6 +268,9 @@ func (m *model) options() []choice {
 	if at := m.atChoices(); len(at) > 0 {
 		return at
 	}
+	if pm, ok := m.pane.top().(*pickerModal); ok {
+		return pm.filtered(m.editor.Value())
+	}
 	if m.histIdx >= 0 && m.sessions == nil {
 		return nil
 	}
@@ -261,6 +293,7 @@ func (m *model) options() []choice {
 	}
 	return out
 }
+
 func (m *model) submit(s string, follow bool) tea.Cmd {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -291,6 +324,7 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 	}
 	m.editor.Reset()
 	m.sessions = nil
+	m.pane.clear()
 	m.atDismissed = ""
 	m.notice = ""
 	m.offset = 0
@@ -301,51 +335,42 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 	case "/exit":
 		return tea.Quit
 	case "/help":
-		m.add("操作", "/ 打开命令列表   @ 引用文件   Shift+Tab 切换只读规划   ↑↓ 选择/历史   Enter 确认\nAlt+Enter 换行   PgUp/PgDn 翻页   Ctrl+O 工具详情\n运行中 Enter 补充指令，Tab 排队，Esc 取消\n审批时 y 允许一次，a 本会话允许，n/Esc 拒绝，←→ 选择后 Enter 确认")
+		m.add("操作", "/ 打开命令列表   @ 引用文件   Shift+Tab 切换只读规划   ↑↓ 选择/历史   Enter 确认\nAlt+Enter 换行   PgUp/PgDn 翻页   Ctrl+O 展开工具与思考   Ctrl+T 内联全屏记录\n/model 打开模型选择器   /skills 打开技能选择器   /inline 与 /fullscreen 切换视口\n运行中 Enter 补充指令，Tab 排队，Esc 取消\n审批时 y 允许一次，a 本会话允许，n/Esc 拒绝，←→ 选择后 Enter 确认")
+		return m.flushInlineCmd()
 	case "/plan":
 		m.SetPlanMode(true)
 		m.notice = "已切换至 Plan 只读模式"
 		m.add("会话", m.notice)
+		return m.flushInlineCmd()
 	case "/build":
 		m.SetPlanMode(false)
 		m.notice = "已切换至 Build 读写模式"
 		m.add("会话", m.notice)
+		return m.flushInlineCmd()
 	case "/model":
-		m.notice = "当前模型: " + m.name
-		m.add("会话", m.notice)
+		openModelPicker(m)
+		return nil
+	case "/skills":
+		openSkillsPicker(m)
+		return nil
 	case "/sessions":
-		xs, err := session.ListSummaries(m.agent.Dir, m.agent.Root)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			m.notice = err.Error()
-			return nil
-		}
-		for _, x := range xs {
-			hint := x.Stop
-			if !x.UpdatedAt.IsZero() {
-				ts := x.UpdatedAt.Local().Format("01-02 15:04")
-				if hint != "" {
-					hint = ts + " · " + hint
-				} else {
-					hint = ts
-				}
-			}
-			m.sessions = append(m.sessions, choice{"/resume " + x.ID, hint})
-		}
-		if len(m.sessions) == 0 {
-			m.notice = "暂无已保存的会话"
-		}
+		openSessionsPicker(m)
+		return nil
+	case "/inline":
+		return m.setInline(true)
+	case "/fullscreen":
+		return m.setInline(false)
 	case "/compact":
 		return m.start(s)
 	default:
 		if strings.HasPrefix(s, "/model ") {
 			name := strings.TrimSpace(strings.TrimPrefix(s, "/model "))
 			if name == "" {
-				m.notice = "当前模型: " + m.name
-				m.add("会话", m.notice)
+				openModelPicker(m)
 				return nil
 			}
 			m.switchModel(name)
-			return nil
+			return m.flushInlineCmd()
 		}
 		if !strings.HasPrefix(s, "/") {
 			return m.start(s)
@@ -355,15 +380,15 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 		}
 		if m.local == nil {
 			m.add("会话", "unknown command")
-			return nil
+			return m.flushInlineCmd()
 		}
 		result := m.local(s)
 		if (s == "/new" && result == m.agent.ID) || strings.HasPrefix(result, "resumed ") {
 			m.restore()
 		}
 		m.add("会话", result)
+		return m.flushInlineCmd()
 	}
-	return nil
 }
 
 func (m *model) recordHistory(s string) {
@@ -404,37 +429,82 @@ func (m *model) historyDown() {
 	m.editor.CursorEnd()
 	m.resize(m.width, m.height)
 }
+
 func (m *model) interrupt() {
 	if m.busy {
 		m.cancelling = true
 		m.cancel()
 		m.ask = nil
+		m.statusStage = "正在取消"
 		m.notice = "正在取消"
 	}
 }
+
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.resize(v.Width, v.Height)
 		return m, nil
+	case tickMsg:
+		if m.busy {
+			m.tickFrame = (m.tickFrame + 1) % len(spinnerFrames)
+		}
+		if m.pendingInlineFlush && m.inline && !m.transcriptOverlay {
+			m.pendingInlineFlush = false
+			if f := m.flushInlineCmd(); f != nil {
+				return m, tea.Batch(tickCmd(m.busy), f)
+			}
+		}
+		return m, tickCmd(m.busy)
+	case flushInlineMsg:
+		m.pendingInlineFlush = false
+		return m, m.flushInlineCmd()
 	case sdk.Event:
 		m.receive(v)
+		if f := m.flushInlineCmd(); f != nil {
+			return m, tea.Batch(f, m.wait())
+		}
 		return m, m.wait()
 	case *approval:
 		if !m.cancelling {
 			m.ask = v
 			m.offset = 0
+			m.statusStage = "等待审批"
 		}
 		return m, m.wait()
 	case finished:
 		m.cancelling = false
 		m.finish(v)
-		return m, nil
+		return m, m.flushInlineCmd()
 	case tea.MouseWheelMsg:
-		if v.Button == tea.MouseWheelUp {
-			m.scroll(-3)
-		} else if v.Button == tea.MouseWheelDown {
-			m.scroll(3)
+		if !m.inline || m.transcriptOverlay || m.ask != nil {
+			if v.Button == tea.MouseWheelUp {
+				m.scroll(-3)
+			} else if v.Button == tea.MouseWheelDown {
+				m.scroll(3)
+			}
+		}
+		return m, nil
+	case tea.PasteMsg:
+		if m.inline && m.transcriptOverlay {
+			return m, nil
+		}
+		if modal := m.activeModal(); modal != nil {
+			if modal.handlePaste(m, v.Content) == modalHandled {
+				m.resize(m.width, m.height)
+				return m, nil
+			}
+		}
+		pasted := strings.ReplaceAll(v.Content, "\r\n", "\n")
+		pasted = strings.ReplaceAll(pasted, "\r", "\n")
+		pasted = clean(pasted)
+		if pasted != "" {
+			m.editor.InsertString(pasted)
+			m.histIdx = -1
+			m.draft = ""
+			m.atDismissed = ""
+			m.selected = 0
+			m.resize(m.width, m.height)
 		}
 		return m, nil
 	case tea.KeyPressMsg:
@@ -446,43 +516,74 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			return m, tea.Quit
+		case "ctrl+t":
+			if m.inline {
+				m.transcriptOverlay = !m.transcriptOverlay
+				m.offset = 0
+				if !m.transcriptOverlay {
+					return m, m.flushInlineCmd()
+				}
+				return m, nil
+			}
+			m.notice = "当前为全屏模式（PgUp/PgDn 可回看，/inline 可切换内联滚动）"
+			return m, nil
 		case "pgup":
-			m.scroll(-max(1, m.height-10))
+			if !m.inline || m.transcriptOverlay || m.ask != nil {
+				m.scroll(-max(1, m.height-10))
+			}
 			return m, nil
 		case "pgdown":
-			m.scroll(max(1, m.height-10))
+			if !m.inline || m.transcriptOverlay || m.ask != nil {
+				m.scroll(max(1, m.height-10))
+			}
 			return m, nil
 		}
-		if q := m.ask; q != nil {
-			canAllow := m.width >= 24 && m.height >= 6
-			finishAsk := func(dec sdk.ApprovalDecision) {
-				if !canAllow {
-					dec = sdk.Deny
-				}
-				q.reply <- dec
-				m.ask = nil
+
+		// Tier 0: Full-screen transcript overlay in inline mode.
+		if m.inline && m.transcriptOverlay {
+			switch k {
+			case "esc":
+				m.transcriptOverlay = false
 				m.offset = 0
-			}
-			switch strings.ToLower(k) {
-			case "y":
-				finishAsk(sdk.AllowOnce)
-			case "a":
-				finishAsk(sdk.AllowSession)
-			case "n", "esc":
-				finishAsk(sdk.Deny)
-			case "left":
-				q.choice = moveApprovalChoice(q.choice, -1)
-			case "right":
-				q.choice = moveApprovalChoice(q.choice, 1)
+				return m, m.flushInlineCmd()
 			case "up":
 				m.scroll(-1)
 			case "down":
 				m.scroll(1)
-			case "enter":
-				finishAsk(q.choice)
+			case "ctrl+o":
+				m.expanded = !m.expanded
 			}
 			return m, nil
 		}
+
+		// Tier 1: Active modal view (approval takes highest priority above BottomPane stack).
+		if modal := m.activeModal(); modal != nil {
+			res, cmd := modal.handleKey(m, k, v)
+			switch res {
+			case modalHandled:
+				return m, cmd
+			case modalClose:
+				if m.pane.top() == modal {
+					m.pane.pop()
+				}
+				m.resize(m.width, m.height)
+				return m, cmd
+			}
+			// modalPass falls through to editor filtering below without triggering Tier 2 shortcuts.
+			m.selected = 0
+			before := m.editor.Value()
+			var edCmd tea.Cmd
+			m.editor, edCmd = m.editor.Update(msg)
+			if m.editor.Value() != before {
+				m.histIdx = -1
+				m.draft = ""
+				m.atDismissed = ""
+			}
+			m.resize(m.width, m.height)
+			return m, edCmd
+		}
+
+		// Tier 2: Inline composer popups (@ files, / commands, or direct sessions fallback).
 		atOpts := m.atChoices()
 		opts := m.options()
 		switch k {
@@ -575,6 +676,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.selected = 0
 	}
+
+	// Tier 3: Editor fallback.
 	if m.ask != nil {
 		return m, nil
 	}
@@ -589,6 +692,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.resize(m.width, m.height)
 	return m, cmd
 }
+
 func (m *model) scroll(n int) {
 	if m.ask != nil {
 		m.offset = max(0, m.offset+n)

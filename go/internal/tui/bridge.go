@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/AraceaeDai/e-agent/go/internal/output"
@@ -16,10 +17,15 @@ type approval struct {
 	reply  chan sdk.ApprovalDecision
 	choice sdk.ApprovalDecision
 }
+
 type finished struct {
 	result  sdk.Result
 	err     error
 	compact bool
+}
+
+type queuedEntry struct {
+	kind, text string
 }
 
 func (m *model) wait() tea.Cmd {
@@ -32,6 +38,7 @@ func (m *model) wait() tea.Cmd {
 		}
 	}
 }
+
 func (m *model) close() {
 	m.stop()
 	m.work.Wait()
@@ -40,20 +47,38 @@ func (m *model) close() {
 	}
 }
 
+func (m *model) closeLiveCells() {
+	if m.live >= 0 && m.live < len(m.items) {
+		m.items[m.live].done = true
+	}
+	m.live = -1
+	if m.liveReasoning >= 0 && m.liveReasoning < len(m.items) {
+		m.items[m.liveReasoning].done = true
+	}
+	m.liveReasoning = -1
+}
+
 // The worker owns the session until finished. Only concurrent control methods
 // may be called from the UI while it runs.
 func (m *model) start(input string) tea.Cmd {
 	ctx, cancel := context.WithCancel(m.ctx)
 	m.cancel = cancel
 	m.busy = true
+	m.busySince = time.Now()
+	m.tickFrame = 0
 	m.notice = ""
 	m.live = -1
+	m.liveReasoning = -1
 	m.offset = 0
 	m.tokens = 0
 	m.cached = 0
 	m.reasoning = 0
+	m.pendingQueue = nil
 	compact := input == "/compact"
-	if !compact {
+	if compact {
+		m.statusStage = "压缩历史"
+	} else {
+		m.statusStage = "准备中"
 		m.add("你", input)
 	}
 	a := m.agent
@@ -105,18 +130,40 @@ func (m *model) start(input string) tea.Cmd {
 		a.OnEvent, a.Approve, a.Approver = oldEvent, oldApprove, oldApprover
 		send(f)
 	}()
+	if m.inline && !m.transcriptOverlay && !m.pendingInlineFlush {
+		if f := m.flushInlineCmd(); f != nil {
+			return tea.Batch(f, m.wait())
+		}
+	}
 	return m.wait()
 }
 
 func (m *model) receive(e sdk.Event) {
 	switch e.Kind {
 	case sdk.ModelDelta:
+		if e.Delta.Reasoning != "" {
+			if m.liveReasoning < 0 || m.items[m.liveReasoning].parentID != e.ParentCallID {
+				if m.liveReasoning >= 0 && m.liveReasoning < len(m.items) {
+					m.items[m.liveReasoning].done = true
+				}
+				m.liveReasoning = m.addLive(cellReasoning, "思考", e.ParentCallID)
+			}
+			m.items[m.liveReasoning].body += e.Delta.Reasoning
+			m.statusStage = "思考中"
+		}
 		if e.Delta.Text != "" {
-			if m.live < 0 {
-				m.add("e-agent", "")
-				m.live = len(m.items) - 1
+			if m.liveReasoning >= 0 && m.liveReasoning < len(m.items) {
+				m.items[m.liveReasoning].done = true
+				m.liveReasoning = -1
+			}
+			if m.live < 0 || m.items[m.live].parentID != e.ParentCallID {
+				if m.live >= 0 && m.live < len(m.items) {
+					m.items[m.live].done = true
+				}
+				m.live = m.addLive(cellMessage, "e-agent", e.ParentCallID)
 			}
 			m.items[m.live].body += e.Delta.Text
+			m.statusStage = "生成回复"
 		}
 	case sdk.BudgetEstimated:
 		m.estimate = e.Estimate
@@ -126,11 +173,17 @@ func (m *model) receive(e sdk.Event) {
 		m.cached += e.Usage.CachedTokens
 		m.reasoning += e.Usage.ReasoningTokens
 	case sdk.ToolRequested:
-		m.live = -1
-		m.add("工具", e.Tool)
-		it := &m.items[len(m.items)-1]
-		it.id = e.CallID
-		it.args = output.FormatToolArgs(e.Tool, e.Arguments)
+		m.closeLiveCells()
+		m.items = append(m.items, item{
+			kind:     cellTool,
+			label:    "工具",
+			body:     e.Tool,
+			id:       e.CallID,
+			parentID: e.ParentCallID,
+			args:     output.FormatToolArgs(e.Tool, e.Arguments),
+			done:     false,
+		})
+		m.statusStage = "执行 " + single(e.Tool)
 	case sdk.ToolOutput:
 		if e.Text == "" {
 			return
@@ -142,6 +195,7 @@ func (m *model) receive(e sdk.Event) {
 			}
 		}
 	case sdk.ToolResult:
+		m.statusStage = "等待模型"
 		for i := len(m.items) - 1; i >= 0; i-- {
 			if m.items[i].id == e.CallID && e.CallID != "" {
 				m.items[i].detail = e.Text
@@ -151,19 +205,49 @@ func (m *model) receive(e sdk.Event) {
 		}
 		m.add("工具结果", e.Text)
 	case sdk.InputAccepted:
-		m.live = -1
+		m.closeLiveCells()
+		m.dequeuePending(e.InputKind, e.Text)
 		m.add("你", e.Text)
 	case sdk.Warning:
 		m.add("提醒", e.Text)
 	case sdk.CompactRequested:
+		m.statusStage = "压缩历史"
 		m.add("上下文", "正在压缩历史")
 	}
 }
+
+func (m *model) dequeuePending(kind, text string) {
+	if len(m.pendingQueue) == 0 {
+		return
+	}
+	if kind != "" {
+		for i, q := range m.pendingQueue {
+			if q.kind == kind && q.text == text {
+				m.pendingQueue = append(m.pendingQueue[:i], m.pendingQueue[i+1:]...)
+				return
+			}
+		}
+	}
+	for i, q := range m.pendingQueue {
+		if q.text == text {
+			m.pendingQueue = append(m.pendingQueue[:i], m.pendingQueue[i+1:]...)
+			return
+		}
+	}
+}
+
 func (m *model) finish(f finished) {
 	m.busy = false
 	m.ask = nil
 	m.notice = ""
 	m.offset = 0
+	m.busySince = time.Time{}
+	m.statusStage = ""
+	m.pendingQueue = nil
+	if m.liveReasoning >= 0 && m.liveReasoning < len(m.items) {
+		m.items[m.liveReasoning].done = true
+	}
+	m.liveReasoning = -1
 	if f.compact && f.err == nil {
 		m.add("上下文", "已压缩历史")
 	}
@@ -171,11 +255,15 @@ func (m *model) finish(f finished) {
 	if r.Text != "" {
 		if m.live >= 0 {
 			m.items[m.live].body = r.Text
+			m.items[m.live].done = true
 		} else {
 			m.add("e-agent", r.Text)
 		}
 	} else if f.err != nil && m.live >= 0 {
 		m.items[m.live].label = "未完成"
+		m.items[m.live].done = true
+	} else if m.live >= 0 {
+		m.items[m.live].done = true
 	}
 	if r.LastCommand != "" {
 		note := r.LastCommand
@@ -205,9 +293,12 @@ func (m *model) finish(f finished) {
 	}
 	m.live = -1
 }
+
 func (m *model) queue(s string, follow bool) bool {
 	var err error
+	kind := "steer"
 	if follow {
+		kind = "follow_up"
 		err = m.agent.FollowUp(s)
 	} else {
 		err = m.agent.Steer(s)
@@ -216,6 +307,7 @@ func (m *model) queue(s string, follow bool) bool {
 		m.notice = err.Error()
 		return false
 	}
+	m.pendingQueue = append(m.pendingQueue, queuedEntry{kind: kind, text: s})
 	m.editor.Reset()
 	m.notice = "已排队"
 	return true
@@ -233,9 +325,16 @@ func clipLiveOutput(s string) string {
 	}
 	return "…" + s[start:]
 }
+
 func (m *model) restore() {
 	m.items = nil
 	m.offset = 0
+	m.flushedCount = 0
+	m.pendingQueue = nil
+	m.live = -1
+	m.liveReasoning = -1
+	m.pane.clear()
+	m.sessions = nil
 	m.estimate = 0
 	m.tokens = 0
 	m.cached = 0
@@ -245,6 +344,14 @@ func (m *model) restore() {
 		case "user":
 			m.add("你", v.Text)
 		case "assistant":
+			if v.Reasoning != "" {
+				m.items = append(m.items, item{
+					kind:  cellReasoning,
+					label: "思考",
+					body:  v.Reasoning,
+					done:  true,
+				})
+			}
 			if v.Text != "" {
 				m.add("e-agent", v.Text)
 			}
