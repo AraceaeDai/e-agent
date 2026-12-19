@@ -13,6 +13,8 @@ services:
       OPENAI_MODEL: ${OPENAI_MODEL:-deepseek-v4-flash}
       EAGENT_STREAM: ${EAGENT_STREAM:-1}
       EAGENT_PLAIN: ${EAGENT_PLAIN:-0}
+      TERM: ${TERM:-xterm-256color}
+      COLORTERM: ${COLORTERM:-truecolor}
     volumes:
       - work:/workspace
       - config:/home/eagent/.config/eagent

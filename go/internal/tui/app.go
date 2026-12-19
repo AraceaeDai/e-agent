@@ -82,6 +82,30 @@ func RunWithOptions(a *sdk.Agent, in io.Reader, out io.Writer, local func(string
 	return err
 }
 
+func codexEditorStyles() textarea.Styles {
+	clean := lipgloss.NewStyle()
+	placeholder := lipgloss.NewStyle().Foreground(lipgloss.Color("#7F849C"))
+	state := textarea.StyleState{
+		Base:             clean,
+		CursorLine:       clean,
+		CursorLineNumber: clean,
+		EndOfBuffer:      clean,
+		LineNumber:       clean,
+		Placeholder:      placeholder,
+		Prompt:           clean,
+		Text:             clean,
+	}
+	return textarea.Styles{
+		Focused: state,
+		Blurred: state,
+		Cursor: textarea.CursorStyle{
+			Color: lipgloss.Color("#F5E0DC"),
+			Shape: tea.CursorBar,
+			Blink: true,
+		},
+	}
+}
+
 func newModel(a *sdk.Agent, local func(string) string) *model {
 	return newModelWithOptions(a, local, Options{})
 }
@@ -91,8 +115,10 @@ func newModelWithOptions(a *sdk.Agent, local func(string) string, opts Options) 
 	ed := textarea.New()
 	ed.ShowLineNumbers = false
 	ed.Prompt = ""
-	ed.Placeholder = "输入任务，按 / 选择命令，按 @ 引用文件"
+	ed.Placeholder = "Ask anything"
 	ed.CharLimit = 0
+	ed.SetVirtualCursor(false)
+	ed.SetStyles(codexEditorStyles())
 	name := strings.TrimSpace(opts.Model)
 	if name == "" {
 		name = strings.TrimSpace(os.Getenv("OPENAI_MODEL"))
@@ -218,13 +244,21 @@ func (m *model) switchModel(name string) {
 	m.add("会话", m.notice)
 }
 
+func (m *model) useSurfaceComposer() bool {
+	return m.width >= 28
+}
+
 func (m *model) resize(w, h int) {
 	m.width = max(1, w)
 	m.height = max(1, h)
-	m.editor.SetWidth(max(2, w-6))
+	inner := max(2, w-6)
+	if m.useSurfaceComposer() {
+		inner = max(2, w-8)
+	}
+	m.editor.SetWidth(inner)
 	rows := 0
 	for _, line := range strings.Split(m.editor.Value(), "\n") {
-		rows += max(1, (lipgloss.Width(line)+max(1, w-7))/max(1, w-6))
+		rows += max(1, (lipgloss.Width(line)+max(1, inner-1))/inner)
 	}
 	m.editor.SetHeight(min(4, max(1, h-9), max(1, rows)))
 }

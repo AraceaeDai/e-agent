@@ -96,10 +96,10 @@ func renderReadOnlyGroup(group []item, w int, parentID string) []string {
 	if len(group) > limit {
 		summary += fmt.Sprintf(" … +%d", len(group)-limit)
 	}
-	head := muted.Render("◇") + " " + cyan.Render(fmt.Sprintf("已探索 %d 项", len(group)))
+	head := muted.Render("◇") + " " + peach.Render(fmt.Sprintf("已探索 %d 项", len(group)))
 	avail := max(1, innerW-ansi.StringWidth(head)-2)
 	if summary != "" {
-		head += "  " + muted.Render(ansi.Truncate(summary, avail, "…"))
+		head += "  " + dim.Render(ansi.Truncate(summary, avail, "…"))
 	}
 	lines := []string{ansi.Truncate(head, innerW, "…")}
 	if parentID != "" {
@@ -120,6 +120,7 @@ func ensureRendered(it *item, w int, expanded bool) []string {
 		if it.parentID != "" {
 			innerW = max(1, w-4)
 		}
+		bodyW := max(1, innerW-2)
 		reuse := c != nil && c.width == w && c.expanded == expanded && !c.done &&
 			c.kind == it.kind && c.label == it.label && c.parentID == it.parentID &&
 			strings.HasPrefix(it.body, c.body)
@@ -136,12 +137,12 @@ func ensureRendered(it *item, w int, expanded bool) []string {
 		if lastNL := strings.LastIndexByte(it.body, '\n'); lastNL >= c.committedBytes {
 			chunk := it.body[c.committedBytes:lastNL]
 			for _, rawLine := range strings.Split(chunk, "\n") {
-				c.committedLines = append(c.committedLines, renderMarkdownLine(rawLine, innerW, &c.md)...)
+				c.committedLines = append(c.committedLines, renderMarkdownLine(rawLine, bodyW, &c.md)...)
 			}
 			c.committedBytes = lastNL + 1
 		}
 		tail := it.body[c.committedBytes:]
-		tailLines := renderStreamingTail(tail, innerW, c.md, len(c.committedLines) == 0)
+		tailLines := renderStreamingTail(tail, bodyW, c.md, len(c.committedLines) == 0)
 		bodyLines := make([]string, 0, len(c.committedLines)+len(tailLines))
 		bodyLines = append(bodyLines, c.committedLines...)
 		bodyLines = append(bodyLines, tailLines...)
@@ -207,10 +208,24 @@ func wrapSubagentPrefix(lines []string) []string {
 }
 
 func assembleMessageCell(label, parentID string, bodyLines []string) []string {
-	tone := messageLabelTone(label)
 	lines := make([]string, 0, len(bodyLines)+2)
-	lines = append(lines, tone.Bold(true).Render(label))
-	lines = append(lines, bodyLines...)
+	if label == "e-agent" {
+		if len(bodyLines) == 0 {
+			lines = append(lines, violet.Render("• "))
+		} else {
+			for i, l := range bodyLines {
+				prefix := "  "
+				if i == 0 {
+					prefix = violet.Render("• ")
+				}
+				lines = append(lines, prefix+l)
+			}
+		}
+	} else {
+		tone := messageLabelTone(label)
+		lines = append(lines, tone.Bold(true).Render(label))
+		lines = append(lines, bodyLines...)
+	}
 	lines = append(lines, "")
 	if parentID != "" {
 		return wrapSubagentPrefix(lines)
@@ -220,22 +235,68 @@ func assembleMessageCell(label, parentID string, bodyLines []string) []string {
 
 func messageLabelTone(label string) lipgloss.Style {
 	switch label {
-	case "你":
-		return blue
-	case "e-agent":
-		return violet
 	case "提醒", "未完成", "未发送":
 		return red
+	case "你":
+		return primary
+	case "e-agent":
+		return primary
 	default:
 		return muted
 	}
 }
 
 func (it item) renderMessage(w int) []string {
-	tone := messageLabelTone(it.label)
-	lines := []string{tone.Bold(true).Render(it.label)}
-	lines = append(lines, prose(it.body, w, it.label == "e-agent")...)
+	if it.label == "你" {
+		innerW := max(1, w-2)
+		wrapped := prosePlain(it.body, innerW)
+		if len(wrapped) == 0 {
+			wrapped = []string{""}
+		}
+		lines := make([]string, 0, len(wrapped)+1)
+		for i, part := range wrapped {
+			prefix := "  "
+			if i == 0 {
+				prefix = accent.Bold(true).Render("› ")
+			}
+			lines = append(lines, paintSurfaceLine(prefix+primary.Render(part), w, userBgR, userBgG, userBgB))
+		}
+		return append(lines, "")
+	}
+	if it.label == "e-agent" {
+		bodyLines := prose(it.body, max(1, w-2), true)
+		if len(bodyLines) == 0 {
+			bodyLines = []string{""}
+		}
+		lines := make([]string, 0, len(bodyLines)+1)
+		for i, part := range bodyLines {
+			prefix := "  "
+			if i == 0 {
+				prefix = violet.Render("• ")
+			}
+			lines = append(lines, prefix+part)
+		}
+		return append(lines, "")
+	}
+	dot := dim.Render("• ")
+	tone := muted
+	if it.label == "提醒" || it.label == "未完成" || it.label == "未发送" {
+		dot = red.Render("• ")
+		tone = red
+	}
+	lines := []string{dot + tone.Bold(true).Render(it.label)}
+	for _, part := range prose(it.body, max(1, w-2), false) {
+		lines = append(lines, "  "+muted.Render(part))
+	}
 	return append(lines, "")
+}
+
+func prosePlain(body string, w int) []string {
+	var out []string
+	for _, line := range strings.Split(clean(body), "\n") {
+		out = append(out, wrap(line, w)...)
+	}
+	return out
 }
 
 func (it item) renderReasoning(w int, expanded bool) []string {
@@ -292,6 +353,7 @@ func (it item) renderTool(w int, expanded bool) []string {
 		mark = muted.Render("◇")
 	}
 	detail := it.detail
+	diffBadge := ""
 	isDiffTool := it.body == "edit_file" || it.body == "write_file"
 	if it.done && it.body == "run_command" {
 		var result struct {
@@ -310,27 +372,35 @@ func (it item) renderTool(w int, expanded bool) []string {
 		mark = red.Render("×")
 	} else if it.done && isDiffTool {
 		mark = mint.Render("✓")
-		if sum := diffSummary(detail); sum != "" {
-			detail = sum
+		if sum := diffSummaryStyled(detail); sum != "" {
+			diffBadge = sum
 		}
 	}
 
 	head := mark + " " + cyan.Render(single(it.body))
 	if it.args != "" {
-		head += " " + single(it.args)
+		head += " " + muted.Render(single(it.args))
 	}
 	if it.done {
-		if preview := ansi.Truncate(single(detail), max(1, w/2), "…"); preview != "" {
-			head += "  " + muted.Render(preview)
+		if diffBadge != "" {
+			head += "  " + diffBadge
+		} else if preview := ansi.Truncate(single(detail), max(1, w/2), "…"); preview != "" {
+			head += "  " + dim.Render(preview)
 		}
 	}
 	lines := []string{head}
+	gutter := dim.Render("│ ")
 	if expanded {
 		if it.detail != "" {
+			innerW := max(1, w-2)
 			if (isDiffTool || isUnifiedDiff(it.detail)) && !strings.HasPrefix(it.detail, "error:") {
-				lines = append(lines, renderDiffLines(it.detail, w)...)
+				for _, l := range renderDiffLines(it.detail, innerW) {
+					lines = append(lines, gutter+l)
+				}
 			} else {
-				lines = append(lines, prose(it.detail, w, false)...)
+				for _, l := range prose(it.detail, innerW, false) {
+					lines = append(lines, gutter+l)
+				}
 			}
 		}
 	} else if !it.done && it.detail != "" {
@@ -340,7 +410,7 @@ func (it item) renderTool(w int, expanded bool) []string {
 			liveLines = liveLines[len(liveLines)-maxLiveLines:]
 		}
 		for _, l := range liveLines {
-			lines = append(lines, muted.Render("  "+l))
+			lines = append(lines, gutter+muted.Render(l))
 		}
 	}
 	return lines
@@ -385,7 +455,7 @@ func renderMarkdownLine(rawLine string, w int, st *mdState) []string {
 		text := strings.TrimLeft(line, "# ")
 		var out []string
 		for _, part := range wrap(text, w) {
-			out = append(out, violet.Bold(true).Render(part))
+			out = append(out, cyan.Bold(true).Render(part))
 		}
 		return out
 	}
@@ -491,7 +561,22 @@ func isUnifiedDiff(s string) bool {
 }
 
 func diffSummary(s string) string {
-	var added, removed int
+	added, removed := countDiffLines(s)
+	if added == 0 && removed == 0 {
+		return ""
+	}
+	return fmt.Sprintf("+%d -%d", added, removed)
+}
+
+func diffSummaryStyled(s string) string {
+	added, removed := countDiffLines(s)
+	if added == 0 && removed == 0 {
+		return ""
+	}
+	return mint.Render(fmt.Sprintf("+%d", added)) + " " + red.Render(fmt.Sprintf("-%d", removed))
+}
+
+func countDiffLines(s string) (added, removed int) {
 	for _, line := range strings.Split(s, "\n") {
 		switch {
 		case strings.HasPrefix(line, "+++ "), strings.HasPrefix(line, "--- "):
@@ -502,10 +587,7 @@ func diffSummary(s string) string {
 			removed++
 		}
 	}
-	if added == 0 && removed == 0 {
-		return ""
-	}
-	return fmt.Sprintf("+%d -%d", added, removed)
+	return added, removed
 }
 
 func renderDiffLines(s string, w int) []string {
