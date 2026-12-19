@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/AraceaeDai/e-agent/go/sdk"
 	sdkmodel "github.com/AraceaeDai/e-agent/go/sdk/model"
 	"github.com/AraceaeDai/e-agent/go/sdk/session"
@@ -155,19 +156,29 @@ func (a *approvalModal) renderBody(m *model, w, maxH int) []string {
 	if q.req.Source != "" && !strings.Contains(content, q.req.Source) {
 		content = "来源: " + q.req.Source + "\n" + content
 	}
+	boxed := maxH >= 5 && w >= 28
+	contentW := w
+	visibleH := max(1, maxH-2)
+	if boxed {
+		contentW = w - 4
+	}
 	var lines []string
 	if isUnifiedDiff(content) {
-		lines = renderDiffLines(content, w)
+		lines = renderDiffLines(content, contentW)
 	} else {
-		lines = prose(content, w, false)
+		lines = prose(content, contentW, false)
 	}
-	maxOff := max(0, len(lines)-max(1, maxH-2))
+	maxOff := max(0, len(lines)-visibleH)
 	m.offset = min(m.offset, maxOff)
 	if maxH < 3 {
 		return lines[m.offset:min(len(lines), m.offset+maxH)]
 	}
-	end := min(len(lines), m.offset+maxH-2)
-	panel := []string{gold.Bold(true).Render(title) + "   " + muted.Render(fmt.Sprintf("%d–%d / %d 行", m.offset+1, end, len(lines)))}
+	end := min(len(lines), m.offset+visibleH)
+	rangeInfo := fmt.Sprintf("%d–%d / %d 行", m.offset+1, end, len(lines))
+	if boxed {
+		return renderBox(gold.Bold(true).Render("⚠ "+title), muted.Render(rangeInfo), lines[m.offset:end], w, borderWarn)
+	}
+	panel := []string{gold.Bold(true).Render(title) + "   " + muted.Render(rangeInfo)}
 	panel = append(panel, lines[m.offset:end]...)
 	return panel
 }
@@ -177,19 +188,20 @@ func (a *approvalModal) renderFooter(_ *model, w int) []string {
 	if q == nil {
 		return nil
 	}
-	rule := ink("#414868").Render(strings.Repeat("─", max(1, w)))
-	once := "  允许一次 (y)  "
-	always := "  本会话允许 (a)  "
-	no := "  拒绝 (n)  "
+	rule := borderIdle.Render(strings.Repeat("─", max(1, w)))
+	once := muted.Render("  允许一次 (y)  ")
+	always := muted.Render("  本会话允许 (a)  ")
+	no := muted.Render("  拒绝 (n)  ")
 	switch q.choice {
 	case sdk.AllowOnce:
-		once = mint.Bold(true).Render("[ 允许一次 (y) ]")
+		once = pillDark.Background(lipgloss.Color("#A6E3A1")).Render("[ 允许一次 (y) ]")
 	case sdk.AllowSession:
-		always = cyan.Bold(true).Render("[ 本会话允许 (a) ]")
+		always = pillDark.Background(lipgloss.Color("#89B4FA")).Render("[ 本会话允许 (a) ]")
 	default:
-		no = red.Bold(true).Render("[ 拒绝 (n) ]")
+		no = pillDark.Background(lipgloss.Color("#F38BA8")).Render("[ 拒绝 (n) ]")
 	}
-	return []string{rule, once + "  " + always + "  " + no, muted.Render(a.hint())}
+	hintLine := dim.Render(a.hint())
+	return []string{rule, once + "  " + always + "  " + no, hintLine}
 }
 
 type pickerModal struct {
@@ -290,34 +302,28 @@ func (p *pickerModal) handlePaste(m *model, content string) modalResult {
 
 func (p *pickerModal) renderBody(m *model, w, maxH int) []string {
 	opts := p.filtered(m.editor.Value())
-	lines := []string{violet.Bold(true).Render(p.title)}
-	limit := min(max(2, maxH), 10)
+	boxed := w >= 28 && maxH >= 4
+	innerW := w
+	maxRows := min(max(1, maxH-1), 10)
+	if boxed {
+		innerW = w - 4
+		maxRows = min(max(1, maxH-2), 10)
+	}
+	var rows []string
 	if len(opts) == 0 {
 		if p.allowCustom && strings.TrimSpace(m.editor.Value()) != "" {
-			lines = append(lines, muted.Render("  回车将使用自定义项: "+ansi.Truncate(single(strings.TrimSpace(m.editor.Value())), max(1, w-22), "…")))
+			rows = append(rows, muted.Render("  回车将使用自定义项: "+ansi.Truncate(single(strings.TrimSpace(m.editor.Value())), max(1, innerW-22), "…")))
 		} else {
-			lines = append(lines, muted.Render("  (无匹配项)"))
+			rows = append(rows, muted.Render("  (无匹配项)"))
 		}
-		return lines
+	} else {
+		rows = renderAlignedChoices(opts, m.selected, innerW, maxRows)
 	}
-	sel := min(m.selected, len(opts)-1)
-	start := max(0, sel-limit+2)
-	for i := start; i < len(opts) && len(lines) < limit; i++ {
-		c := opts[i]
-		prefix := "  "
-		style := muted
-		if i == sel {
-			prefix = "› "
-			style = cyan.Bold(true)
-		}
-		if c.hint == "" {
-			lines = append(lines, style.Render(prefix+single(c.cmd)))
-		} else {
-			cmdCol := fmt.Sprintf("%-18s", single(c.cmd))
-			lines = append(lines, style.Render(prefix+cmdCol)+"  "+muted.Render(single(c.hint)))
-		}
+	if boxed {
+		badge := dim.Render(fmt.Sprintf("%d / %d 项", len(opts), len(p.items)))
+		return renderBox(strong.Render(p.title), badge, rows, w, borderFocus)
 	}
-	return lines
+	return append([]string{strong.Render(p.title)}, rows...)
 }
 
 func (p *pickerModal) renderFooter(_ *model, _ int) []string {

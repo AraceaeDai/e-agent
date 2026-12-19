@@ -7,23 +7,10 @@ import (
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
-var (
-	violet = ink("#BB9AF7")
-	blue   = ink("#7AA2F7")
-	mint   = ink("#9ECE6A")
-	cyan   = ink("#7DCFFF")
-	muted  = ink("#8994B8")
-	red    = ink("#F7768E")
-	gold   = ink("#E0AF68")
-)
-
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
-
-func ink(hex string) lipgloss.Style { return lipgloss.NewStyle().Foreground(lipgloss.Color(hex)) }
 
 func clean(s string) string {
 	return strings.Map(func(r rune) rune {
@@ -66,7 +53,7 @@ func (m *model) renderStatusIndicator() string {
 	if stage == "" {
 		stage = "执行中"
 	}
-	text := cyan.Render(frame + " " + stage)
+	text := accent.Render(frame) + " " + primary.Render(stage)
 	if !m.busySince.IsZero() {
 		if elapsed := formatElapsed(time.Since(m.busySince)); elapsed != "" {
 			text += muted.Render(" · " + elapsed)
@@ -91,9 +78,51 @@ func (m *model) renderQueueBar(w int) []string {
 		lines = append(lines, badge+muted.Render(ansi.Truncate(single(q.text), avail, "…")))
 	}
 	if len(m.pendingQueue) > limit {
-		lines = append(lines, muted.Render(fmt.Sprintf("  … 另有 %d 条排队输入", len(m.pendingQueue)-limit)))
+		lines = append(lines, dim.Render(fmt.Sprintf("  … 另有 %d 条排队输入", len(m.pendingQueue)-limit)))
 	}
 	return lines
+}
+
+func (m *model) renderWelcomeCard(w, h int, inlineMode bool) []string {
+	border := borderIdle
+	modeTag := mint.Render("● build")
+	if m.planMode {
+		border = borderPlan
+		modeTag = gold.Bold(true).Render("● [Plan 只读]")
+	}
+
+	cardW := min(w, 60)
+	if cardW < 30 || (!inlineMode && h < 10) {
+		return []string{
+			brandMark() + " " + strong.Render("e-agent") + "  " + modeTag,
+			accent.Render(ansi.Truncate(single(m.name), max(1, w), "…")),
+		}
+	}
+
+	innerW := cardW - 4
+	modelVal := ansi.Truncate(single(m.name), max(1, innerW-20), "…")
+	rootVal := ansi.Truncate(single(m.root), max(1, innerW-11), "…")
+
+	line1 := pair(brandMark()+" "+strong.Render("e-agent"), modeTag, innerW)
+	modelLine := dim.Render("model:     ") + accent.Render(modelVal)
+	if ansi.StringWidth(modelLine)+8 <= innerW {
+		modelLine = pair(modelLine, dim.Render("/model"), innerW)
+	}
+	dirLine := dim.Render("directory: ") + muted.Render(rootVal)
+
+	body := []string{line1}
+	if !inlineMode && h >= 12 {
+		body = append(body, "")
+	}
+	body = append(body, modelLine, dirLine)
+
+	out := renderBox("", "", body, cardW, border)
+	if inlineMode {
+		out = append(out, dim.Render(ansi.Truncate("内联滚屏模式 · Ctrl+T 全屏回看 · /help 快捷键", w, "…")))
+	} else if h >= 11 {
+		out = append(out, dim.Render(ansi.Truncate("输入任务开始 · / 命令 · @ 文件 · /inline 滚屏 · /help 快捷键", w, "…")))
+	}
+	return out
 }
 
 // Reflow only changed messages while streaming or editing the next prompt.
@@ -102,43 +131,43 @@ func (m *model) transcript(w int) []string {
 }
 
 // Keep short conversations anchored at the top when opening a bottom panel.
-func (m *model) withPanel(w, h int, panel []string) []string {
-	room := h - len(panel) - 1
+func (m *model) withPanel(w, h int, panel []string, boxed bool) []string {
+	sepLines := 1
+	if boxed {
+		sepLines = 0
+	}
+	room := h - len(panel) - sepLines
 	if room < 0 {
 		return panel[:h]
 	}
 	history := m.transcript(w)
 	lines := append([]string{}, history[max(0, len(history)-room):]...)
 	lines = append(lines, make([]string, room-len(lines))...)
-	lines = append(lines, ink("#414868").Render(strings.Repeat("─", w)))
+	if !boxed {
+		lines = append(lines, borderIdle.Render(strings.Repeat("─", w)))
+	}
 	return append(lines, panel...)
 }
 
-func (m *model) renderPopupOptions(opts []choice, maxH int) []string {
+func (m *model) renderPopupOptions(opts []choice, maxH, w int) ([]string, bool) {
 	title := "选择命令"
 	if m.sessions != nil {
 		title = "切换会话 · 输入关键词筛选"
 	} else if m.isAtMenu() {
 		title = "引用文件 · Tab/Enter 插入"
 	}
-	lines := []string{violet.Bold(true).Render(title)}
-	limit := min(max(2, maxH), 8)
-	start := max(0, m.selected-limit+2)
-	for i := start; i < len(opts) && len(lines) < limit; i++ {
-		c := opts[i]
-		prefix := "  "
-		style := muted
-		if i == m.selected {
-			prefix = "› "
-			style = cyan.Bold(true)
-		}
-		if c.hint == "" {
-			lines = append(lines, style.Render(prefix+single(c.cmd)))
-		} else {
-			lines = append(lines, style.Render(prefix+fmt.Sprintf("%-13s", single(c.cmd)))+"   "+single(c.hint))
-		}
+	boxed := w >= 28 && maxH >= 4
+	if boxed {
+		innerW := w - 4
+		maxRows := min(max(1, maxH-2), 8)
+		rows := renderAlignedChoices(opts, m.selected, innerW, maxRows)
+		count := dim.Render(fmt.Sprintf("%d 项", len(opts)))
+		return renderBox(strong.Render(title), count, rows, w, borderFocus), true
 	}
-	return lines
+	lines := []string{strong.Render(title)}
+	limit := min(max(1, maxH-1), 8)
+	lines = append(lines, renderAlignedChoices(opts, m.selected, w, limit)...)
+	return lines, false
 }
 
 func (m *model) body(w, h int) []string {
@@ -147,25 +176,16 @@ func (m *model) body(w, h int) []string {
 		if h < 3 && m.ask != nil {
 			return panel
 		}
-		return m.withPanel(w, h, panel)
+		boxed := len(panel) > 0 && strings.HasPrefix(ansi.Strip(panel[0]), "╭")
+		return m.withPanel(w, h, panel, boxed)
 	}
 	opts := m.options()
 	if len(opts) > 0 || m.sessions != nil {
-		return m.withPanel(w, h, m.renderPopupOptions(opts, h))
+		panel, boxed := m.renderPopupOptions(opts, h, w)
+		return m.withPanel(w, h, panel, boxed)
 	}
 	if len(m.items) == 0 {
-		pad := strings.Repeat(" ", max(0, (w-32)/2))
-		mark := blue.Render("╱") + cyan.Render("╱") + violet.Render("╱")
-		return []string{
-			pad + mark + "  " + violet.Bold(true).Render("e-agent"),
-			"",
-			pad + "今天想在这个项目里做什么？",
-			"",
-			pad + cyan.Render("/sessions") + "    恢复会话",
-			pad + cyan.Render("/model") + "       切换模型",
-			pad + cyan.Render("/skills") + "      选择技能",
-			pad + cyan.Render("/help") + "        键盘操作",
-		}
+		return m.renderWelcomeCard(w, h, false)
 	}
 	lines := m.transcript(w)
 	m.offset = min(m.offset, max(0, len(lines)-h))
@@ -173,32 +193,89 @@ func (m *model) body(w, h int) []string {
 	return lines[max(0, end-h):end]
 }
 
-func (m *model) buildFooter(w int, inlineMode bool) []string {
+func (m *model) footerHint(inlineMode bool) string {
+	if modal := m.activeModal(); modal != nil {
+		return modal.hint()
+	}
+	if m.isAtMenu() {
+		return "↑↓ 选择 · Tab/Enter 插入 · Esc 关闭"
+	}
+	if len(m.options()) > 0 || m.sessions != nil {
+		return "↑↓ 选择 · Enter 确认 · Esc 返回"
+	}
+	if m.busy {
+		if inlineMode {
+			return "Enter 补充 · Tab 排队 · Esc 取消 · Ctrl+T 记录"
+		}
+		return "Enter 补充 · Tab 排队 · Esc 取消"
+	}
+	if inlineMode {
+		return "/ 命令 · @ 文件 · Ctrl+T 记录 · /help"
+	}
+	return "/ 命令 · @ 文件 · Shift+Tab 模式 · /help"
+}
+
+func (m *model) buildFooter(w int, inlineMode bool) ([]string, int) {
 	if modal := m.activeModal(); modal != nil {
 		if mf := modal.renderFooter(m, w); mf != nil {
-			return mf
+			return mf, -1
 		}
 	}
 
-	rule := ink("#414868").Render(strings.Repeat("─", w))
-	hint := "Enter 发送   Alt+Enter 换行   / 命令   @ 文件   Shift+Tab 模式   Ctrl+O 工具"
-	if inlineMode {
-		hint += "   Ctrl+T 记录"
-	}
-	if m.busy {
-		hint = "Enter 补充   Tab 排队   Esc 取消   Ctrl+O 工具"
-		if inlineMode {
-			hint += "   Ctrl+T 记录"
-		} else {
-			hint += "   PgUp 回看"
+	var footer []string
+	if m.ask == nil {
+		switch {
+		case m.cancelling:
+			footer = append(footer, gold.Render("正在取消"))
+		case m.busy:
+			footer = append(footer, m.renderStatusIndicator())
+		case m.offset > 0:
+			footer = append(footer, gold.Render("回看中 · Esc 返回"))
 		}
 	}
-	if modal := m.activeModal(); modal != nil {
-		hint = modal.hint()
-	} else if m.isAtMenu() {
-		hint = "↑↓ 选择   Tab/Enter 插入   Esc 关闭列表"
-	} else if len(m.options()) > 0 || m.sessions != nil {
-		hint = "↑↓ 选择   Enter 确认   Esc 返回"
+	if len(m.pendingQueue) > 0 && m.ask == nil && (inlineMode || m.height >= 12) {
+		footer = append(footer, m.renderQueueBar(w)...)
+	}
+	if len(footer) > 0 && m.height >= 12 {
+		footer = append(footer, "")
+	}
+
+	editorIdx := len(footer)
+	rawEditor := strings.Split(m.editor.View(), "\n")
+	if m.useSurfaceComposer() {
+		chevron := accent.Bold(true)
+		switch {
+		case m.planMode:
+			chevron = gold.Bold(true)
+		case m.busy:
+			chevron = cyan.Bold(true)
+		}
+		for i, line := range rawEditor {
+			prefix := "   "
+			if i == 0 {
+				prefix = chevron.Render(" › ")
+			}
+			footer = append(footer, paintSurfaceLine(prefix+line, w, composerBgR, composerBgG, composerBgB))
+		}
+	} else {
+		footer = append(footer, borderIdle.Render(strings.Repeat("─", w)))
+		editorIdx = len(footer)
+		for i, line := range rawEditor {
+			prefix := "  "
+			if i == 0 {
+				prefix = accent.Bold(true).Render("› ")
+			}
+			footer = append(footer, prefix+line)
+		}
+	}
+
+	modelLabel := accent.Render(single(m.name))
+	if m.planMode {
+		modelLabel += "  " + gold.Render("[Plan 只读]")
+	} else if inlineMode {
+		modelLabel += "  " + cyan.Render("● inline")
+	} else {
+		modelLabel += "  " + mint.Render("● build")
 	}
 
 	stats := ""
@@ -215,30 +292,32 @@ func (m *model) buildFooter(w int, inlineMode bool) []string {
 		stats += fmt.Sprintf("   上下文约 %d%%", 100*m.estimate/m.window)
 	}
 
-	var footer []string
-	if inlineMode && m.busy {
-		footer = append(footer, m.renderStatusIndicator())
+	right := dim.Render(m.footerHint(inlineMode))
+	if stats != "" {
+		right = muted.Render(stats)
 	}
-	if len(m.pendingQueue) > 0 && m.ask == nil && (inlineMode || m.height >= 12) {
-		footer = append(footer, m.renderQueueBar(w)...)
-	}
-	footer = append(footer, rule)
-	for i, line := range strings.Split(m.editor.View(), "\n") {
-		prefix := "  "
-		if i == 0 {
-			prefix = cyan.Bold(true).Render("› ")
-		}
-		footer = append(footer, prefix+line)
-	}
-	modelLabel := blue.Render(single(m.name))
-	if m.planMode {
-		modelLabel += "  " + gold.Bold(true).Render("[Plan 只读]")
-	}
-	footer = append(footer, rule, pair(modelLabel, muted.Render(stats), w), muted.Render(hint))
+	footer = append(footer, pair(modelLabel, right, w))
 	if m.notice != "" {
 		footer = append(footer, gold.Render(single(m.notice)))
 	}
-	return footer
+	return footer, editorIdx
+}
+
+func (m *model) composerCursor(editorRowY int) *tea.Cursor {
+	if m.ask != nil || editorRowY < 0 {
+		return nil
+	}
+	c := m.editor.Cursor()
+	if c == nil {
+		return nil
+	}
+	leftOff := 4 // "  " outer margin + "› "
+	if m.useSurfaceComposer() {
+		leftOff = 5 // "  " outer margin + " › "
+	}
+	c.X = min(max(0, m.width-1), max(0, c.X+leftOff))
+	c.Y = min(max(0, m.height-1), max(0, c.Y+editorRowY))
+	return c
 }
 
 func (m *model) View() tea.View {
@@ -250,46 +329,36 @@ func (m *model) View() tea.View {
 	}
 
 	w := max(1, m.width-4)
-	status := mint.Render("● 就绪")
-	if m.busy {
-		status = m.renderStatusIndicator()
+	footer, editorIdx := m.buildFooter(w, false)
+	topPad := 0
+	if m.height >= 12 {
+		topPad = 1
 	}
-	if m.offset > 0 && m.ask == nil {
-		status = gold.Render("回看中 · Esc 返回")
-	}
-	if m.cancelling {
-		status = gold.Render("正在取消")
-	}
-	if m.ask != nil {
-		status = gold.Render("等待确认")
-	}
-	header := pair(violet.Bold(true).Render("e-agent")+"   "+muted.Render(ansi.Truncate(single(m.root), max(1, w-28), "…")), status, w)
-	rule := ink("#414868").Render(strings.Repeat("─", w))
-	footer := m.buildFooter(w, false)
 
-	h := m.height - len(footer) - 2
+	h := m.height - len(footer) - topPad
+	editorRowY := -1
 	var lines []string
 	if h < 1 || w < 20 {
 		lines = []string{"请放大终端窗口", "Ctrl+C 取消或退出"}
 	} else {
-		lines = []string{header, rule}
+		if topPad > 0 {
+			lines = append(lines, "")
+		}
 		body := m.body(w, h)
 		if len(body) > h {
 			body = body[:h]
 		}
 		pad := max(0, h-len(body))
 		modal := m.activeModal()
-		if modal == nil && len(m.items) == 0 && len(m.options()) == 0 && m.sessions == nil {
-			top := pad / 2
-			lines = append(lines, make([]string, top)...)
-			pad -= top
-		}
 		if modal != nil || len(m.options()) > 0 || m.sessions != nil {
 			lines = append(lines, make([]string, pad)...)
 			pad = 0
 		}
 		lines = append(lines, body...)
 		lines = append(lines, make([]string, pad)...)
+		if editorIdx >= 0 {
+			editorRowY = len(lines) + editorIdx
+		}
 		lines = append(lines, footer...)
 	}
 	for len(lines) < m.height {
@@ -302,5 +371,6 @@ func (m *model) View() tea.View {
 	v := tea.NewView(strings.Join(lines, "\n"))
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
+	v.Cursor = m.composerCursor(editorRowY)
 	return v
 }

@@ -66,7 +66,7 @@ func TestBuildMissingAndUnreadableAgentsMD(t *testing.T) {
 		s := &session.Session{}
 		var warnings []string
 		msg := Build(s, root, func(w string) { warnings = append(warnings, w) })
-		if msg.Role != "system" || strings.Contains(msg.Text, "Project AGENTS.md:") {
+		if msg.Role != "system" || !strings.Contains(msg.Text, "You are e-agent") || strings.Contains(msg.Text, "Project AGENTS.md:") {
 			t.Fatalf("unexpected prompt: %+v", msg)
 		}
 		if len(s.Sources) != 0 || len(warnings) != 0 {

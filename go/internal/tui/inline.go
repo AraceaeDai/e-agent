@@ -99,8 +99,8 @@ func (m *model) viewInline() tea.View {
 		return v
 	}
 
-	rule := ink("#414868").Render(strings.Repeat("─", w))
-	footer := m.buildFooter(w, true)
+	rule := borderIdle.Render(strings.Repeat("─", w))
+	footer, editorIdx := m.buildFooter(w, true)
 
 	modal := m.activeModal()
 	opts := m.options()
@@ -108,26 +108,28 @@ func (m *model) viewInline() tea.View {
 	if m.flushedCount < len(m.items) && m.ask == nil {
 		upper = append(upper, renderTranscriptSlice(m.items[m.flushedCount:], w, m.expanded)...)
 	} else if len(m.items) == 0 && modal == nil && len(opts) == 0 && m.sessions == nil {
-		mark := blue.Render("╱") + cyan.Render("╱") + violet.Render("╱")
-		upper = append(upper,
-			mark+"  "+violet.Bold(true).Render("e-agent")+"   "+muted.Render(ansi.Truncate(single(m.root), max(1, w-20), "…")),
-			muted.Render("内联滚动模式 · 输入任务开始，/help 查看快捷键，Ctrl+T 全屏回看"),
-		)
+		upper = append(upper, m.renderWelcomeCard(w, m.height, true)...)
 	}
 
 	var overlayPanel []string
+	panelBoxed := false
 	maxPanelH := max(3, m.height-len(footer)-2)
 	if modal != nil {
 		overlayPanel = modal.renderBody(m, w, maxPanelH)
+		panelBoxed = len(overlayPanel) > 0 && strings.HasPrefix(ansi.Strip(overlayPanel[0]), "╭")
 	} else if len(opts) > 0 || m.sessions != nil {
-		overlayPanel = m.renderPopupOptions(opts, maxPanelH)
+		overlayPanel, panelBoxed = m.renderPopupOptions(opts, maxPanelH, w)
 	}
 
 	var lines []string
 	lines = append(lines, upper...)
 	if len(overlayPanel) > 0 {
 		if len(lines) > 0 {
-			lines = append(lines, rule)
+			if panelBoxed {
+				lines = append(lines, "")
+			} else {
+				lines = append(lines, rule)
+			}
 		}
 		lines = append(lines, overlayPanel...)
 	}
@@ -137,9 +139,17 @@ func (m *model) viewInline() tea.View {
 	if len(lines) > availUpper {
 		lines = lines[len(lines)-availUpper:]
 	}
+	editorRowY := -1
+	if editorIdx >= 0 {
+		editorRowY = len(lines) + editorIdx
+	}
 	lines = append(lines, footer...)
 	if len(lines) > m.height {
-		lines = lines[len(lines)-m.height:]
+		trim := len(lines) - m.height
+		lines = lines[trim:]
+		if editorRowY >= 0 {
+			editorRowY -= trim
+		}
 	}
 	for i, s := range lines {
 		lines[i] = ansi.Truncate("  "+s, m.width, "…")
@@ -148,15 +158,16 @@ func (m *model) viewInline() tea.View {
 	v := tea.NewView(strings.Join(lines, "\n"))
 	v.AltScreen = false
 	v.MouseMode = tea.MouseModeNone
+	v.Cursor = m.composerCursor(editorRowY)
 	return v
 }
 
 func (m *model) viewTranscriptOverlay() tea.View {
 	w := max(1, m.width-4)
-	rule := ink("#414868").Render(strings.Repeat("─", w))
+	rule := borderIdle.Render(strings.Repeat("─", w))
 	footer := []string{
 		rule,
-		muted.Render("↑↓ / PgUp / PgDn 滚动   Ctrl+O 展开/折叠工具详情   Esc / Ctrl+T 返回内联视图"),
+		dim.Render(ansi.Truncate("↑↓ / PgUp / PgDn 滚动 · Ctrl+O 展开/折叠 · Esc / Ctrl+T 返回", w, "…")),
 	}
 	h := m.height - len(footer) - 2
 	var lines []string
@@ -171,7 +182,7 @@ func (m *model) viewTranscriptOverlay() tea.View {
 		if m.offset > 0 {
 			statusInfo = fmt.Sprintf("上翻 %d 行 / 共 %d 行 · Esc/Ctrl+T 返回", m.offset, len(all))
 		}
-		header := pair(violet.Bold(true).Render("e-agent")+"   "+muted.Render("完整记录"), gold.Render(statusInfo), w)
+		header := pair(brandMark()+" "+strong.Render("e-agent")+dim.Render(" · ")+muted.Render("完整记录"), gold.Render(statusInfo), w)
 		lines = append(lines, header, rule)
 		lines = append(lines, body...)
 		if pad := max(0, h-len(body)); pad > 0 {

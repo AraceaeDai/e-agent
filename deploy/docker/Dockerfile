@@ -24,6 +24,8 @@ RUN apt-get update \
     && install -d -o eagent -g eagent -m 0700 /home/eagent/.config/eagent
 ENV HOME=/home/eagent \
     XDG_CONFIG_HOME=/home/eagent/.config \
+    TERM=xterm-256color \
+    COLORTERM=truecolor \
     OPENAI_BASE_URL=https://api.deepseek.com \
     OPENAI_MODEL=deepseek-v4-flash \
     EAGENT_STREAM=1
@@ -46,6 +48,8 @@ ENV HOME=/home/eagent \
     GOPATH=/home/eagent/go \
     GOCACHE=/home/eagent/.cache/go-build \
     PATH="/home/eagent/go/bin:${PATH}" \
+    TERM=xterm-256color \
+    COLORTERM=truecolor \
     OPENAI_BASE_URL=https://api.deepseek.com \
     OPENAI_MODEL=deepseek-v4-flash \
     EAGENT_STREAM=1

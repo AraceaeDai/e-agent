@@ -395,3 +395,115 @@ func TestInlineModeFlushingAndTranscriptOverlay(t *testing.T) {
 		t.Fatalf("expected flushInlineMsg to clear pendingInlineFlush and emit tea.Println cmd")
 	}
 }
+
+func TestModernCardLayoutBoundsAndModes(t *testing.T) {
+	a := sdk.NewAt(t.TempDir())
+	m := newModelWithOptions(a, nil, Options{Model: "deepseek-v4-flash"})
+	defer m.close()
+
+	// Fullscreen idle welcome card in Build mode.
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 28})
+	fsBuild := ansi.Strip(m.View().Content)
+	for _, want := range []string{"╭", "╰", ">_ e-agent", "deepseek-v4-flash", "build", "/model"} {
+		if !strings.Contains(fsBuild, want) {
+			t.Fatalf("fullscreen welcome card missing %q:\n%s", want, fsBuild)
+		}
+	}
+
+	// Switch to Plan mode and check amber plan badge.
+	m.SetPlanMode(true)
+	fsPlan := ansi.Strip(m.View().Content)
+	if !strings.Contains(fsPlan, "[Plan 只读]") {
+		t.Fatalf("expected [Plan 只读] in Plan mode welcome card:\n%s", fsPlan)
+	}
+	m.SetPlanMode(false)
+
+	// Verify strict width and height bounds across desktop and narrow terminals.
+	for _, size := range [][2]int{{120, 32}, {80, 24}, {44, 16}, {24, 9}} {
+		m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		v := m.View().Content
+		lines := strings.Split(v, "\n")
+		if len(lines) != size[1] {
+			t.Fatalf("fullscreen size %v got %d lines, want %d:\n%s", size, len(lines), size[1], ansi.Strip(v))
+		}
+		for _, line := range lines {
+			if w := ansi.StringWidth(line); w > size[0] {
+				t.Fatalf("fullscreen size %v line width %d > %d: %q", size, w, size[0], ansi.Strip(line))
+			}
+		}
+	}
+
+	// Verify boxed /model picker bounds across sizes.
+	m.submit("/model", false)
+	for _, size := range [][2]int{{100, 28}, {44, 16}, {24, 9}} {
+		m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		v := m.View().Content
+		lines := strings.Split(v, "\n")
+		if len(lines) != size[1] {
+			t.Fatalf("picker size %v got %d lines, want %d", size, len(lines), size[1])
+		}
+		for _, line := range lines {
+			if w := ansi.StringWidth(line); w > size[0] {
+				t.Fatalf("picker size %v line width %d > %d: %q", size, w, size[0], ansi.Strip(line))
+			}
+		}
+	}
+	m.pane.clear()
+
+	// Verify inline idle welcome card renders compact rounded box with AltScreen=false.
+	mi := newModelWithOptions(a, nil, Options{Inline: true, Model: "deepseek-v4-flash"})
+	defer mi.close()
+	for _, size := range [][2]int{{100, 24}, {44, 16}} {
+		mi.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		ov := mi.View()
+		if ov.AltScreen {
+			t.Fatal("expected AltScreen=false for inline welcome card")
+		}
+		plain := ansi.Strip(ov.Content)
+		if !strings.Contains(plain, "╭") || !strings.Contains(plain, "╰") || !strings.Contains(plain, "e-agent") {
+			t.Fatalf("inline welcome card missing box or brand at %v:\n%s", size, plain)
+		}
+		for _, line := range strings.Split(ov.Content, "\n") {
+			if w := ansi.StringWidth(line); w > size[0] {
+				t.Fatalf("inline size %v line width %d > %d: %q", size, w, size[0], ansi.Strip(line))
+			}
+		}
+	}
+}
+
+func TestComposerRealCursorPosition(t *testing.T) {
+	a := sdk.NewAt(t.TempDir())
+	for _, inline := range []bool{false, true} {
+		m := newModelWithOptions(a, nil, Options{Inline: inline, Model: "deepseek-v4-flash"})
+		defer m.close()
+		m.Init()
+		m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+
+		vEmpty := m.View()
+		if vEmpty.Cursor == nil {
+			t.Fatalf("inline=%v: expected non-nil real cursor when focused", inline)
+		}
+		if vEmpty.Cursor.X != 5 {
+			t.Fatalf("inline=%v: empty cursor X=%d, want 5 (2 margin + 3 ' › ')", inline, vEmpty.Cursor.X)
+		}
+
+		m.editor.SetValue("你好")
+		m.editor.CursorEnd()
+		m.resize(100, 24)
+		vCJK := m.View()
+		if vCJK.Cursor == nil {
+			t.Fatalf("inline=%v: expected non-nil cursor after CJK input", inline)
+		}
+		if vCJK.Cursor.X != 9 {
+			t.Fatalf("inline=%v: CJK cursor X=%d, want 9 (5 + 4 cols for '你好')", inline, vCJK.Cursor.X)
+		}
+
+		m.ask = &approval{
+			req:   sdk.ApprovalRequest{Tool: "run_command", Preview: "go test ./..."},
+			reply: make(chan sdk.ApprovalDecision, 1),
+		}
+		if vAsk := m.View(); vAsk.Cursor != nil {
+			t.Fatalf("inline=%v: expected nil cursor during approval modal, got %+v", inline, vAsk.Cursor)
+		}
+	}
+}
