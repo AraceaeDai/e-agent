@@ -83,6 +83,9 @@ func Register(r tool.Registry, ws workspace.Workspace) {
 	})
 	_, hasWriter := ws.(workspace.Writer)
 	_, hasVersionedWriter := ws.(workspace.VersionedWriter)
+	if hasVersionedWriter {
+		registerMultiEdit(r, ws)
+	}
 	if hasWriter || hasVersionedWriter {
 		writeFile := func(ctx context.Context, p tool.Args, write bool) (string, error) {
 			expectedVer, _ := p["expected_version"].(string)

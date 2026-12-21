@@ -11,6 +11,7 @@ import (
 
 	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
 	"github.com/AraceaeDai/e-agent/go/internal/output"
+	"github.com/AraceaeDai/e-agent/go/internal/review"
 	"github.com/AraceaeDai/e-agent/go/sdk"
 	"github.com/AraceaeDai/e-agent/go/sdk/policy"
 )
@@ -72,6 +73,9 @@ func consoleWithConfig(a *sdk.Agent, in io.Reader, out io.Writer, interactive bo
 	signal.Notify(sig, os.Interrupt)
 	defer signal.Stop(sig)
 	for !lines.eof {
+		if cfg.project.Enabled() {
+			fmt.Fprint(out, "[AI 审批] ")
+		}
 		fmt.Fprint(out, "> ")
 		var l line
 		select {
@@ -101,12 +105,12 @@ func consoleWithConfig(a *sdk.Agent, in io.Reader, out io.Writer, interactive bo
 			runCompact(a, out)
 		case strings.HasPrefix(s, "/"):
 			if expanded, ok := expandTemplateCommand(a, s); ok {
-				runTurn(a, expanded, lines, out, interactive, sig)
+				runTurn(a, expanded, lines, out, interactive, sig, cfg.project, true)
 			} else {
 				fmt.Fprintln(out, localWithConfig(a, cfg, s))
 			}
 		default:
-			runTurn(a, s, lines, out, interactive, sig)
+			runTurn(a, s, lines, out, interactive, sig, cfg.project, false)
 		}
 	}
 }
@@ -131,9 +135,17 @@ func runCompact(a *sdk.Agent, out io.Writer) {
 
 // Only the console writes output and consumes input. The worker owns session
 // state until it sends done. Cancellation also releases a blocked approval.
-func runTurn(a *sdk.Agent, s string, lines *input, out io.Writer, interactive bool, sig <-chan os.Signal) {
+func runTurn(a *sdk.Agent, s string, lines *input, out io.Writer, interactive bool, sig <-chan os.Signal, project *review.Project, template bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	trusted := project.Enabled()
+	prompt := "Approve? [y/a/N] "
+	if trusted {
+		if !template {
+			ctx = review.Enable(ctx)
+		}
+		prompt = "Approve? [y/N] "
+	}
 	events := make(chan sdk.Event)
 	approvals := make(chan sdk.ApprovalRequest)
 	answers := make(chan sdk.ApprovalDecision)
@@ -197,7 +209,7 @@ func runTurn(a *sdk.Agent, s string, lines *input, out io.Writer, interactive bo
 				continue
 			}
 			approving = true
-			fmt.Fprint(out, "Approve? [y/a/N] ")
+			fmt.Fprint(out, prompt)
 		case l := <-read:
 			lines.consumed(l, out)
 			if l.text == "/cancel" {
@@ -213,7 +225,9 @@ func runTurn(a *sdk.Agent, s string, lines *input, out io.Writer, interactive bo
 					case "y":
 						dec = sdk.AllowOnce
 					case "a":
-						dec = sdk.AllowSession
+						if !trusted {
+							dec = sdk.AllowSession
+						}
 					}
 				}
 				select {
@@ -241,7 +255,7 @@ func runTurn(a *sdk.Agent, s string, lines *input, out io.Writer, interactive bo
 				fmt.Fprintln(out, "queued", cmd)
 			}
 			if approving {
-				fmt.Fprint(out, "Approve? [y/a/N] ")
+				fmt.Fprint(out, prompt)
 			}
 		case v := <-done:
 			display.Finish(v.result.Text, v.result.LastCommand, v.result.Edited, v.err)

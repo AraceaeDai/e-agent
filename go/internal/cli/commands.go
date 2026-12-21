@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
+	"github.com/AraceaeDai/e-agent/go/internal/review"
 	"github.com/AraceaeDai/e-agent/go/providers/openai"
 	"github.com/AraceaeDai/e-agent/go/sdk"
 	"github.com/AraceaeDai/e-agent/go/sdk/model"
@@ -14,12 +15,14 @@ import (
 )
 
 type runtimeConfig struct {
-	buildPolicy *policy.Policy
-	modelName   string
-	reasoning   string
-	useStream   bool
-	planMode    bool
-	inline      bool
+	project        *review.Project
+	stopProjectMCP func()
+	buildPolicy    *policy.Policy
+	modelName      string
+	reasoning      string
+	useStream      bool
+	planMode       bool
+	inline         bool
 }
 
 func resume(a *sdk.Agent, id string) string {
@@ -40,11 +43,42 @@ func local(a *sdk.Agent, s string) string {
 
 func localWithConfig(a *sdk.Agent, cfg *runtimeConfig, s string) string {
 	switch {
+	case s == "/trust" || strings.HasPrefix(s, "/trust "):
+		if cfg == nil || cfg.project == nil {
+			return "无法读取项目信任配置"
+		}
+		p := cfg.project
+		switch s {
+		case "/trust":
+			if p.Enabled() {
+				return "已信任 " + a.Root + "，AI 逐次审批中。/trust off 撤销"
+			}
+			return "未信任 " + a.Root + "，手动审批。/trust on 开启 AI 逐次审批，并允许下次启动加载项目 .mcp.json"
+		case "/trust on", "/trust off":
+			on := s == "/trust on"
+			if err := p.Set(on); err != nil {
+				return "无法更新项目信任配置：" + err.Error()
+			}
+			a.Policy.ResetSession()
+			cfg.buildPolicy.ResetSession()
+			if on {
+				return "已信任 " + a.Root + "，AI 逐次审批已开启（额外模型请求）。下次启动将加载项目 .mcp.json"
+			}
+			if cfg.stopProjectMCP != nil {
+				cfg.stopProjectMCP()
+				cfg.stopProjectMCP = nil
+			}
+			return "已撤销信任，恢复手动审批"
+		default:
+			return "usage: /trust [on|off]"
+		}
 	case s == "/plan":
-		a.Policy = policy.NewPolicy(policy.PlanModeRules()...)
+		var project *review.Project
 		if cfg != nil {
 			cfg.planMode = true
+			project = cfg.project
 		}
+		a.Policy = project.Policy(policy.PlanModeRules()...)
 		return "mode: plan (read-only)"
 	case s == "/build":
 		if cfg != nil && cfg.buildPolicy != nil {

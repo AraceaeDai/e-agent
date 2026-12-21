@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
+	"github.com/AraceaeDai/e-agent/go/internal/review"
 	"github.com/AraceaeDai/e-agent/go/sdk/core"
 	"github.com/AraceaeDai/e-agent/go/sdk/event"
 	"github.com/AraceaeDai/e-agent/go/sdk/model"
@@ -49,10 +50,13 @@ func (a *Agent) executeCall(ctx context.Context, c model.Call) (model.Message, e
 			}
 		}
 	}
-	execCtx := tool.WithOutputFunc(ctx, func(chunk string) {
+	execCtx := tool.WithOutputFunc(tool.WithSessionID(ctx, a.ID), func(chunk string) {
 		a.emit(event.Event{Kind: event.ToolOutput, CallID: c.ID, Tool: c.Fn.Name, Text: chunk})
 	})
 	approver := a.Approver
+	if review.Enabled(ctx) {
+		approver = a.reviewApproval
+	}
 	if a.loopGuard != nil {
 		a.loopMu.Lock()
 		count, triggered := a.loopGuard.Record(c.Fn.Name, c.Fn.Arguments)
