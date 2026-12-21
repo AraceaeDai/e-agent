@@ -4,66 +4,83 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"unicode/utf8"
 
 	"github.com/AraceaeDai/e-agent/go/internal/history"
-	"github.com/AraceaeDai/e-agent/go/internal/wirefmt"
 	"github.com/AraceaeDai/e-agent/go/sdk/event"
 	"github.com/AraceaeDai/e-agent/go/sdk/model"
 )
 
 func (a *Agent) complete(ctx context.Context, rules model.Message, q []model.Message) (model.Message, error) {
-	build := func() model.Request {
-		return model.Request{Messages: append([]model.Message{rules}, history.View(&a.Session, q)...), Tools: a.Tools.Definitions()}
+	budget := a.Window - a.Reserve - 1
+	tools := a.Tools.Definitions()
+	var r model.Request
+	var estimate int
+	rebuild := func() {
+		r = model.Request{Messages: append([]model.Message{rules}, history.View(&a.Session, q)...), Tools: tools}
+		estimate = history.Estimate(r)
+		a.emit(event.Event{Kind: event.BudgetEstimated, Estimate: estimate, Reserve: a.Reserve, Window: a.Window})
 	}
-	estimateReq := func(r model.Request) int {
-		s := wirefmt.Encode(r)
-		est := (len(s) + 2*utf8.RuneCountInString(s) + 7) / 8
-		a.emit(event.Event{Kind: event.BudgetEstimated, Estimate: est, Reserve: a.Reserve, Window: a.Window})
-		return est
-	}
-	full := func(r model.Request) bool {
-		return estimateReq(r)+a.Reserve >= a.Window
+	rebuild()
+	if budget <= 0 {
+		return model.Message{}, model.ErrWindow
 	}
 
-	r := build()
-	if a.PruneRatio > 0 && a.PruneRatio < 1 && a.Window > 0 {
-		est := estimateReq(r)
-		if est+a.Reserve < a.Window && float64(est) >= float64(a.Window)*a.PruneRatio {
-			if pruned, _ := history.PruneOlderTools(&a.Session, 4, a.save); pruned {
-				r = build()
-			}
-		} else if est+a.Reserve >= a.Window {
-			goto compactBudget
+	prune := func(keep, target int) (bool, error) {
+		changed, err := history.PruneTokens(&a.Session, keep, target, a.save)
+		if changed {
+			rebuild()
 		}
-		goto sendRequest
+		return changed, err
 	}
-	if !full(r) {
-		goto sendRequest
+	compact := func() error {
+		err := history.CompactBudget(ctx, &a.Session, a.requestCompact, history.Options{
+			Budget: budget, Automatic: true, PendingInput: len(q) > len(a.History),
+			KeepNote: a.CompactKeepNote, Save: a.save,
+		})
+		if err != nil {
+			return fmt.Errorf("%w: %w", model.ErrWindow, err)
+		}
+		rebuild()
+		return nil
 	}
-
-compactBudget:
-	{
+	if estimate > budget {
 		a.emit(event.Event{Kind: event.CompactRequested, Text: "local budget"})
-		pruned, pruneErr := history.PruneOlderTools(&a.Session, 1, a.save)
-		if pruneErr != nil {
-			return model.Message{}, fmt.Errorf("%w: %v", model.ErrWindow, pruneErr)
+		// No history reduction can shrink the system prompt, tool definitions
+		// or the new, as-yet uncommitted user input.
+		base := model.Request{Tools: tools, Messages: []model.Message{rules}}
+		if len(q) > len(a.History) {
+			base.Messages = append(base.Messages, q[len(a.History):]...)
 		}
-		stillFull := true
-		if pruned {
-			r = build()
-			stillFull = full(r)
+		if history.Estimate(base) > budget {
+			return model.Message{}, model.ErrWindow
 		}
-		for stillFull {
-			if e := a.Compact(ctx); e != nil {
-				return model.Message{}, fmt.Errorf("%w: %v", model.ErrWindow, e)
+		if _, err := prune(1, estimate-budget); err != nil {
+			return model.Message{}, err
+		}
+		// If the newest result alone cannot fit, summarizing older turns
+		// first would waste a model call and discard useful context.
+		if estimate > budget && len(q) > 0 && q[len(q)-1].Role == "tool" {
+			base.Messages = append(base.Messages, q[len(q)-1])
+			if history.Estimate(base) > budget {
+				if _, err := prune(0, estimate-budget); err != nil {
+					return model.Message{}, err
+				}
 			}
-			r = build()
-			stillFull = full(r)
+		}
+		for estimate > budget {
+			if err := compact(); err != nil {
+				return model.Message{}, err
+			}
+		}
+	} else if a.PruneRatio > 0 && a.PruneRatio < 1 {
+		threshold := int(float64(a.Window) * a.PruneRatio)
+		if estimate >= threshold {
+			if _, err := prune(4, estimate-threshold+1); err != nil {
+				return model.Message{}, err
+			}
 		}
 	}
 
-sendRequest:
 	started := false
 	display := func(d model.Delta) {
 		started = true
@@ -74,34 +91,29 @@ sendRequest:
 		return m, e
 	}
 	a.emit(event.Event{Kind: event.CompactRequested, Text: "provider limit"})
-	pruned, pruneErr := history.PruneOlderTools(&a.Session, 1, a.save)
-	if pruneErr != nil {
-		return model.Message{}, fmt.Errorf("%w: %v", model.ErrWindow, pruneErr)
+	pruned, err := prune(1, 0)
+	if err != nil {
+		return model.Message{}, err
 	}
 	if pruned {
-		r = build()
-		if !full(r) {
-			m, e = a.request(ctx, r, display)
-			if started || !errors.Is(e, model.ErrWindow) {
-				return m, e
-			}
+		m, e = a.request(ctx, r, display)
+		if started || !errors.Is(e, model.ErrWindow) {
+			return m, e
 		}
 	}
-	if e = a.Compact(ctx); e != nil {
-		return model.Message{}, fmt.Errorf("%w: %v", model.ErrWindow, e)
+	if err := compact(); err != nil {
+		return model.Message{}, err
 	}
-	r = build()
-	if full(r) {
+	if estimate > budget {
 		return model.Message{}, model.ErrWindow
 	}
 	return a.request(ctx, r, display)
 }
 
 func (a *Agent) Compact(ctx context.Context) error {
-	summarize := func(ctx context.Context, r model.Request) (model.Message, error) {
-		return a.requestCompact(ctx, r)
-	}
-	return history.CompactWithNote(ctx, &a.Session, summarize, a.CompactKeepNote, a.save)
+	return history.CompactBudget(ctx, &a.Session, a.requestCompact, history.Options{
+		Budget: a.Window - a.Reserve - 1, KeepNote: a.CompactKeepNote, Save: a.save,
+	})
 }
 
 func (a *Agent) requestCompact(ctx context.Context, r model.Request) (model.Message, error) {
