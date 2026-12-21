@@ -14,6 +14,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
+	"github.com/AraceaeDai/e-agent/go/internal/review"
 	"github.com/AraceaeDai/e-agent/go/providers/openai"
 	"github.com/AraceaeDai/e-agent/go/sdk"
 	sdkmodel "github.com/AraceaeDai/e-agent/go/sdk/model"
@@ -23,6 +24,7 @@ import (
 
 // Options configures optional initial TUI state when launched from the CLI.
 type Options struct {
+	Project     *review.Project
 	Plan        bool
 	Stream      bool
 	Inline      bool
@@ -36,6 +38,7 @@ type choice struct{ cmd, hint string }
 type tickMsg time.Time
 
 type model struct {
+	project                                *review.Project
 	agent                                  *sdk.Agent
 	local                                  func(string) string
 	ctx                                    context.Context
@@ -127,6 +130,7 @@ func newModelWithOptions(a *sdk.Agent, local func(string) string, opts Options) 
 		name = "未配置模型"
 	}
 	m := &model{
+		project:       opts.Project,
 		agent:         a,
 		local:         local,
 		ctx:           ctx,
@@ -161,13 +165,16 @@ func newModelWithOptions(a *sdk.Agent, local func(string) string, opts Options) 
 	}
 	if opts.Plan {
 		m.planMode = true
-		a.Policy = policy.NewPolicy(policy.PlanModeRules()...)
+		a.Policy = m.project.Policy(policy.PlanModeRules()...)
 	}
 	m.commands = []choice{
 		{"/new", "新建会话"},
 		{"/sessions", "切换会话"},
 		{"/plan", "只读规划模式"},
 		{"/build", "读写构建模式"},
+		{"/trust", "查看项目信任与 AI 审批状态"},
+		{"/trust on", "信任项目，AI 逐次审批，下次启动加载项目 MCP"},
+		{"/trust off", "撤销项目信任，恢复手动审批"},
 		{"/model ", "切换模型"},
 		{"/skills", "选择技能"},
 		{"/skill ", "启用技能"},
@@ -212,7 +219,7 @@ func (m *model) SetPlanMode(plan bool) {
 			m.buildPolicy = m.agent.Policy
 		}
 		m.planMode = true
-		m.agent.Policy = policy.NewPolicy(policy.PlanModeRules()...)
+		m.agent.Policy = m.project.Policy(policy.PlanModeRules()...)
 		return
 	}
 	m.planMode = false
@@ -369,7 +376,7 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 	case "/exit":
 		return tea.Quit
 	case "/help":
-		m.add("操作", "/ 打开命令列表   @ 引用文件   Shift+Tab 切换只读规划   ↑↓ 选择/历史   Enter 确认\nAlt+Enter 换行   PgUp/PgDn 翻页   Ctrl+O 展开工具与思考   Ctrl+T 内联全屏记录\n/model 打开模型选择器   /skills 打开技能选择器   /inline 与 /fullscreen 切换视口\n运行中 Enter 补充指令，Tab 排队，Esc 取消\n审批时 y 允许一次，a 本会话允许，n/Esc 拒绝，←→ 选择后 Enter 确认")
+		m.add("操作", "/ 打开命令列表   @ 引用文件   Shift+Tab 切换只读规划   ↑↓ 选择/历史   Enter 确认\nAlt+Enter 换行   PgUp/PgDn 翻页   Ctrl+O 展开工具与思考   Ctrl+T 内联全屏记录\n/model 打开模型选择器   /skills 打开技能选择器   /inline 与 /fullscreen 切换视口\n运行中 Enter 补充指令，Tab 排队，Esc 取消\n/trust 查看状态，/trust on 信任项目并启用 AI 逐次审批，/trust off 撤销\n审批时 y 允许一次，a 本会话允许（仅手动模式），n/Esc 拒绝，←→ 选择后 Enter 确认")
 		return m.flushInlineCmd()
 	case "/plan":
 		m.SetPlanMode(true)
@@ -410,13 +417,16 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 			return m.start(s)
 		}
 		if expanded, ok := expandCommandTemplate(m.agent, s); ok {
-			return m.start(expanded)
+			return m.startTurn(expanded, false)
 		}
 		if m.local == nil {
 			m.add("会话", "unknown command")
 			return m.flushInlineCmd()
 		}
 		result := m.local(s)
+		if s == "/trust on" || s == "/trust off" {
+			m.buildPolicy.ResetSession()
+		}
 		if (s == "/new" && result == m.agent.ID) || strings.HasPrefix(result, "resumed ") {
 			m.restore()
 		}

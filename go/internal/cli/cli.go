@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"github.com/AraceaeDai/e-agent/go/extensions/skill"
 	"github.com/AraceaeDai/e-agent/go/internal/fileio"
 	"github.com/AraceaeDai/e-agent/go/internal/output"
+	"github.com/AraceaeDai/e-agent/go/internal/review"
 	"github.com/AraceaeDai/e-agent/go/internal/tui"
 	"github.com/AraceaeDai/e-agent/go/providers/openai"
 	"github.com/AraceaeDai/e-agent/go/sdk"
@@ -166,12 +168,17 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 		}
 	}
 
+	project, e := review.Load(a.Root)
+	if e != nil {
+		fmt.Fprintln(out, e)
+		return 1
+	}
 	var buildPolicy *policy.Policy
 	if allowReadOnly {
-		buildPolicy = policy.NewPolicy(policy.ReadOnlyCommandsRule())
+		buildPolicy = project.Policy(policy.ReadOnlyCommandsRule())
 	}
 	if planMode {
-		a.Policy = policy.NewPolicy(policy.PlanModeRules()...)
+		a.Policy = project.Policy(policy.PlanModeRules()...)
 	} else if buildPolicy != nil {
 		a.Policy = buildPolicy
 	}
@@ -198,11 +205,36 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 		return 1
 	}
 
-	closeAll, e := mcp.ConnectProject(a.Tools, a.Root, os.Getenv("EAGENT_MCP"))
+	envMCP := os.Getenv("EAGENT_MCP")
+	beforeMCP := maps.Clone(a.Tools)
+	projectMCP, skipped := project.ProjectMCP()
+	if skipped && !jsonOutput {
+		fmt.Fprintln(out, "项目配置未经信任或已变化，已跳过 .mcp.json。核对后可用 /trust on 信任项目并重启。")
+	}
+	closeAll, e := mcp.ConnectConfigured(a.Tools, a.Root, envMCP, projectMCP)
 	if e != nil {
 		fmt.Fprintln(out, e)
 	}
-	defer closeAll()
+	defer func() { closeAll() }()
+	var stopProjectMCP func()
+	if projectMCP != "" {
+		var names []string
+		for name := range a.Tools {
+			if _, existed := beforeMCP[name]; !existed {
+				names = append(names, name)
+			}
+		}
+		stopProjectMCP = func() {
+			closeAll()
+			for _, name := range names {
+				delete(a.Tools, name)
+			}
+			closeAll, e = mcp.ConnectConfigured(a.Tools, a.Root, envMCP, "")
+			if e != nil {
+				fmt.Fprintln(out, e)
+			}
+		}
+	}
 
 	if name := os.Getenv("EAGENT_PLUGIN"); name != "" {
 		if name != "test-plan" {
@@ -232,34 +264,39 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 			fmt.Fprintln(out, "empty prompt")
 			return 1
 		}
+		ctx := context.Background()
 		if expanded, ok := expandTemplateCommand(a, prompt); ok {
 			prompt = expanded
+		} else if project.Enabled() {
+			ctx = review.Enable(ctx)
 		}
 		if jsonOutput {
-			return runSingleShotJSON(a, prompt, out)
+			return runSingleShotJSON(ctx, a, prompt, out)
 		}
-		return runSingleShot(a, prompt, out)
+		return runSingleShot(ctx, a, prompt, out)
 	}
 
 	useInline := inline || os.Getenv("EAGENT_INLINE") == "1"
 	rtCfg := &runtimeConfig{
-		buildPolicy: buildPolicy,
-		modelName:   effectiveModel,
-		reasoning:   reasoning,
-		useStream:   useStream,
-		planMode:    planMode,
-		inline:      useInline,
+		project:        project,
+		stopProjectMCP: stopProjectMCP,
+		buildPolicy:    buildPolicy,
+		modelName:      effectiveModel,
+		reasoning:      reasoning,
+		useStream:      useStream,
+		planMode:       planMode,
+		inline:         useInline,
 	}
 	replWithConfig(a, in, out, plain, rtCfg)
 	return 0
 }
 
-func runSingleShot(a *sdk.Agent, prompt string, out io.Writer) int {
+func runSingleShot(ctx context.Context, a *sdk.Agent, prompt string, out io.Writer) int {
 	prevEvent := a.OnEvent
 	defer func() { a.OnEvent = prevEvent }()
 	display := output.NewTurn(out)
 	a.OnEvent = display.Event
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
 	res, err := a.Run(ctx, prompt)
 	display.Finish(res.Text, res.LastCommand, res.Edited, err)
@@ -269,7 +306,7 @@ func runSingleShot(a *sdk.Agent, prompt string, out io.Writer) int {
 	return 0
 }
 
-func runSingleShotJSON(a *sdk.Agent, prompt string, out io.Writer) int {
+func runSingleShotJSON(ctx context.Context, a *sdk.Agent, prompt string, out io.Writer) int {
 	prevEvent := a.OnEvent
 	defer func() { a.OnEvent = prevEvent }()
 	secret := os.Getenv("OPENAI_API_KEY")
@@ -285,7 +322,7 @@ func runSingleShotJSON(a *sdk.Agent, prompt string, out io.Writer) int {
 		_, _ = out.Write(b)
 		mu.Unlock()
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
 	res, err := a.Run(ctx, prompt)
 	if err != nil || res.Status != sdk.Completed {
@@ -309,6 +346,7 @@ func replWithConfig(a *sdk.Agent, in io.Reader, out io.Writer, forcePlain bool, 
 		var opts tui.Options
 		if cfg != nil {
 			opts = tui.Options{
+				Project:     cfg.project,
 				Plan:        cfg.planMode,
 				Stream:      cfg.useStream,
 				Inline:      cfg.inline,

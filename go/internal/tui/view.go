@@ -278,6 +278,9 @@ func (m *model) buildFooter(w int, inlineMode bool) ([]string, int) {
 		modelLabel += "  " + mint.Render("● build")
 	}
 
+	if m.project.Enabled() {
+		modelLabel += "  " + cyan.Render("[AI 审批]")
+	}
 	stats := ""
 	if m.tokens > 0 {
 		stats = fmt.Sprintf("本轮 %d tokens", m.tokens)

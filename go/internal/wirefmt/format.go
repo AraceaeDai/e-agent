@@ -7,8 +7,10 @@ import (
 
 func Encode(x any) string { b, _ := json.Marshal(x); return string(b) }
 
+const ClipBytes = 16000
+
 func Clip(s string) string {
-	return ClipLimit(s, 16000)
+	return ClipLimit(s, ClipBytes)
 }
 
 func ClipLimit(s string, maxBytes int) string {

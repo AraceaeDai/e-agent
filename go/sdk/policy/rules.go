@@ -57,7 +57,7 @@ func ReadOnlyCommandsRule() Rule {
 // file-mutating tools are denied and strictly safe read-only commands are auto-allowed.
 func PlanModeRules() []Rule {
 	return []Rule{
-		DenyToolRule("edit_file", "write_file"),
+		DenyToolRule("edit_file", "multi_edit", "write_file"),
 		ReadOnlyCommandsRule(),
 	}
 }
