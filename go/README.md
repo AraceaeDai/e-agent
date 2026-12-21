@@ -1,6 +1,6 @@
 # Go Coding Agent
 
-使用 Go 1.25.0 或更高版本。在本目录运行 `go test ./...` 做离线回归。运行 `go test -v -run '^TestRepair$' ./sdk` 查看修复练习。测试将 testdata/calculator 复制到临时目录，用固定模型驱动修复，并验证实际测试先失败、后通过。请保留原样例中的减号。
+使用 Go 1.25.0 或更高版本。在本目录运行 `go test ./...` 做离线回归。运行 `go test -v -run '^TestRepair$' ./sdk` 单独验证代码修复流程。测试将 `testdata/calculator` 复制到临时目录，用固定模型驱动修复，并验证实际测试先失败、后通过。请保留原样例中的减号。
 
 ## Go 包入口
 
@@ -91,13 +91,13 @@ go build -o "$env:TEMP/eagent.exe" ./cmd/eagent
 
 ## 权限与数据
 
-工作目录是文件工具的根目录。运行时会自动读取项目根目录下的 `AGENTS.md` 与本地私有的 `AGENTS.local.md`（若存在），并自动连接项目根目录 `.mcp.json`（可与 `EAGENT_MCP` 合并覆盖）中声明的 MCP 服务。搜索和读取结果可能发送给模型。仅在不含敏感数据的可信练习目录使用。
+工作目录是文件工具的根目录。运行时会自动读取项目根目录下的 `AGENTS.md` 与本地私有的 `AGENTS.local.md`（若存在），并自动连接项目根目录 `.mcp.json`（可与 `EAGENT_MCP` 合并覆盖）中声明的 MCP 服务。搜索和读取结果可能发送给模型。仅在不含敏感数据的可信项目目录使用。
 
 每次编辑、命令和外部工具调用前核对内容再批准。`run_command` 支持限制在工作区内的相对子目录 `workdir` 与超时秒数 `timeout_sec`；本会话允许（`a`）会对 `run_command` 按子命令（如 `go test`）或精确 shell 参数细分授权范围，不会对所有命令无差别放行。命令和 MCP 服务拥有本机进程权限，可以访问工作目录以外的资源。不要把确认机制当作沙箱。
 
 会话以明文 JSON 保存在用户配置目录下的 eagent 子目录。不要并发修改同一会话或文件。终端分别显示模型回答与实测命令结果，请核对运行的是目标测试。
 
-可选环境变量包括 `EAGENT_WINDOW`、`EAGENT_REASONING`、`EAGENT_STREAM`、`EAGENT_INLINE`、`EAGENT_MCP` 和 `EAGENT_PLUGIN`。配置示例与逐日验收见[分日规格](../docs/tutorial/go-14-days/README.md)。
+可选环境变量包括 `EAGENT_WINDOW`、`EAGENT_REASONING`、`EAGENT_STREAM`、`EAGENT_INLINE`、`EAGENT_MCP` 和 `EAGENT_PLUGIN`。
 
 ## 在 Docker 中运行原生测试
 

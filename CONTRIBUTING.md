@@ -18,7 +18,7 @@ TestRepair 会复制一个故意写错的计算器，在临时目录中验证测
 
 | 想做的事 | 从这里开始 |
 | --- | --- |
-| 理解一次对话如何执行 | [架构导读](docs/architecture.md)、[分日教程](docs/tutorial/go-14-days/README.md) |
+| 理解一次对话如何执行 | [架构导读](docs/architecture.md) |
 | 修改终端交互 | [CLI](go/internal/cli)、[全屏界面](go/internal/tui) |
 | 增加模型或工具 | [模型适配](go/providers/openai)、[工具实现](go/tools)、[SDK 组装](go/sdk/sdk.go) |
 | 了解 Skill 的加载方式 | [Skill 实现](go/extensions/skill) |
