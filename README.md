@@ -73,18 +73,17 @@ docker compose -f deploy/docker/compose.yaml run --rm agent setup
 
 以后启动时省略 `setup`。默认工作区是独立的 Docker 卷，首次创建时为空。要编辑宿主机项目，请按[容器部署说明](deploy/docker/README.md)挂载目录。
 
-## 开发与学习
+## 开发文档
 
 | 目标 | 入口 |
 | --- | --- |
 | 了解模型配置、快捷键和权限 | [运行说明](go/README.md) |
 | 在 Go 程序中调用 Agent | [独立 SDK 示例](examples/sdk/main.go)，在 `examples/sdk/` 运行 `go run .` |
-| 跟读源码并运行验收用例 | [14 天 Go 教程](docs/tutorial/coding-agent-14-days.md)、[分日规格](docs/tutorial/go-14-days/README.md) |
 | 理解包依赖和调用链 | [架构导读](docs/architecture.md)、[平台设计](docs/superpowers/specs/2026-12-07-agent-platform-design.md) |
 | 查询当前功能约定 | [OpenSpec 规格](openspec/specs) |
 
 ## 参与贡献
 
-欢迎提交问题、改进教程或贡献代码。开发环境和测试步骤见[贡献指南](CONTRIBUTING.md)。涉及漏洞时请按[安全说明](SECURITY.md)私下反馈。
+欢迎提交问题、改进文档或贡献代码。开发环境和测试步骤见[贡献指南](CONTRIBUTING.md)。涉及漏洞时请按[安全说明](SECURITY.md)私下反馈。
 
 本项目采用 [MIT 许可证](LICENSE)。

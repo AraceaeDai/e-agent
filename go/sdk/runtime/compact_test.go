@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AraceaeDai/e-agent/go/internal/history"
 	"github.com/AraceaeDai/e-agent/go/sdk/event"
 	"github.com/AraceaeDai/e-agent/go/sdk/model"
 	"github.com/AraceaeDai/e-agent/go/sdk/session"
@@ -84,5 +85,48 @@ func TestSingleTurnCompactionFallback(t *testing.T) {
 	}
 	if !strings.HasPrefix(a.Folded["c1"], "[folded tool output: 4000 bytes] ") {
 		t.Fatalf("Resume did not restore Folded: %v", a.Folded)
+	}
+}
+
+func testAgent(t *testing.T) *Agent { return New(t.TempDir(), nil, tool.Registry{"demo": {}}) }
+
+func longChat(t *testing.T) *Agent {
+	a := testAgent(t)
+	a.History = []model.Message{{Role: "user", Text: strings.Repeat("old", 600)}, {Role: "assistant", Text: "done"}, {Role: "user", Text: "recent"}}
+	return a
+}
+
+func TestCompact(t *testing.T) {
+	a := longChat(t)
+	a.Model = func(context.Context, model.Request) (model.Message, error) { return model.Message{}, nil }
+	if a.Compact(context.Background()) == nil || a.Cut != 0 {
+		t.Fatal()
+	}
+	a.Model = func(context.Context, model.Request) (model.Message, error) {
+		return model.Message{Role: "assistant", Text: "brief"}, nil
+	}
+	if a.Compact(context.Background()) != nil || len(a.History) != 3 || history.View(&a.Session, a.History)[1].Text != "recent" {
+		t.Fatal()
+	}
+}
+
+func TestOverflow(t *testing.T) {
+	a := longChat(t)
+	n := 0
+	a.Model = func(_ context.Context, q model.Request) (model.Message, error) {
+		if len(q.Tools) == 0 {
+			return model.Message{Text: "short"}, nil
+		}
+		n++
+		return model.Message{}, model.ErrWindow
+	}
+	a.Run(context.Background(), "next")
+	if n != 2 || a.Cut != 2 {
+		t.Fatal(n, a.Cut)
+	}
+	a.Window = 1
+	a.Run(context.Background(), "large")
+	if n != 2 {
+		t.Fatal(n)
 	}
 }

@@ -100,17 +100,22 @@ func repair(t *testing.T, native bool) {
 	t.Log(results)
 }
 
-func TestCancelled(t *testing.T) {
-	a := NewAt(t.TempDir())
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	a.Model = func(context.Context, Request) (Message, error) { t.Fatal("unexpected request"); return Message{}, nil }
-	if r, err := a.Run(ctx, "stop"); err != context.Canceled || r.Status != Cancelled {
-		t.Fatal(r, err)
-	}
-}
-
 func yes(string) bool { return true }
 func call(id, name, args string) Call {
 	return Call{ID: id, Type: "function", Fn: Function{Name: name, Arguments: args}}
+}
+
+func TestEdit(t *testing.T) {
+	d := t.TempDir()
+	p := filepath.Join(d, "x")
+	os.WriteFile(p, []byte("bad"), 0600)
+	r := NewAt(d).Tools
+	c := call("a", "edit_file", wirefmt.Encode(Args{"path": "x", "version": fileio.Hash("bad"), "old": "bad", "new": "good"}))
+	m := r.Exec(context.Background(), c, func(string) bool { os.WriteFile(p, []byte("other"), 0600); return true })
+	if !strings.Contains(m.Text, "reread") {
+		t.Fatal(m)
+	}
+	if _, e := fileio.Read(d, "../x"); e == nil {
+		t.Fatal()
+	}
 }

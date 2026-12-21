@@ -113,4 +113,4 @@ SDK 和终端已分包，主模块使用公开路径 `github.com/AraceaeDai/e-ag
 - **多模态、轻量压缩与污染防护**：`model.Message` 支持多模态 `ContentPart` 与思考签名；`Agent` 支持独立轻量 `CompactModel` 与 `CompactKeepNote` 状态保留钩子；工具表强制校验合法命名、保护内置工具防覆盖，并追踪 `Untrusted` 外部输入污染态（`Tainted`）联动 `Policy.SetEnforceAll(true)` 升级审批。
 - **子 Agent 与批量扇出（`SpawnSubagent` / `BatchMap`）**：内置递归深度上限、默认只读工具隔离、污染态回传、`ParentCallID` 事件冒泡与父运行累计 Token 汇总。
 
-参阅[分日规格](tutorial/go-14-days/README.md)和[通用 Agent 平台与 Go SDK 设计](superpowers/specs/2026-12-07-agent-platform-design.md)。
+平台与 SDK 的职责划分见[通用 Agent 平台与 Go SDK 设计](superpowers/specs/2026-12-07-agent-platform-design.md)。
