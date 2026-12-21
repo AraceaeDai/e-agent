@@ -219,7 +219,7 @@ func TestRunSingleShotLimitReachedReturnsNonZero(t *testing.T) {
 		}, nil
 	}
 	var out bytes.Buffer
-	code := runSingleShot(a, "loop", &out)
+	code := runSingleShot(context.Background(), a, "loop", &out)
 	if code != 1 {
 		t.Fatalf("expected exit code 1 on limit_reached, got %d (out=%q)", code, out.String())
 	}
@@ -848,6 +848,9 @@ func TestRunArgsProjectMCPJsonAndReadSkillTool(t *testing.T) {
 	t.Setenv("OPENAI_MODEL", "gpt-4o")
 
 	var out bytes.Buffer
+	if code := RunArgs([]string{"--dir", workDir, "--plain"}, strings.NewReader("/trust on\n/exit\n"), &out); code != 0 || !strings.Contains(out.String(), "已跳过 .mcp.json") {
+		t.Fatalf("untrusted startup: %s", out.String())
+	}
 	code := RunArgs([]string{"--dir", workDir, "-p", "check tools"}, strings.NewReader(""), &out)
 	if code != 0 {
 		t.Fatalf("RunArgs returned %d, out:\n%s", code, out.String())

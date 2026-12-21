@@ -94,6 +94,9 @@ type approvalModal struct {
 func (a *approvalModal) kind() string { return "approval" }
 
 func (a *approvalModal) hint() string {
+	if a.ask != nil && a.ask.onceOnly {
+		return "y 允许一次   n/Esc 拒绝   ←→ 选择   Enter 确认   ↑↓ 滚动"
+	}
 	return "y 允许一次   a 本会话允许   n/Esc 拒绝   ←→ 选择   Enter 确认   ↑↓ 滚动"
 }
 
@@ -118,13 +121,21 @@ func (a *approvalModal) handleKey(m *model, k string, _ tea.KeyPressMsg) (modalR
 	case "y":
 		finishAsk(sdk.AllowOnce)
 	case "a":
-		finishAsk(sdk.AllowSession)
+		if !q.onceOnly {
+			finishAsk(sdk.AllowSession)
+		}
 	case "n", "esc":
 		finishAsk(sdk.Deny)
 	case "left":
 		q.choice = moveApprovalChoice(q.choice, -1)
+		if q.onceOnly {
+			q.choice = sdk.AllowOnce
+		}
 	case "right":
 		q.choice = moveApprovalChoice(q.choice, 1)
+		if q.onceOnly {
+			q.choice = sdk.Deny
+		}
 	case "up":
 		m.scroll(-1)
 	case "down":
@@ -201,6 +212,9 @@ func (a *approvalModal) renderFooter(_ *model, w int) []string {
 		no = pillDark.Background(lipgloss.Color("#F38BA8")).Render("[ 拒绝 (n) ]")
 	}
 	hintLine := dim.Render(a.hint())
+	if q.onceOnly {
+		return []string{rule, once + "  " + no, hintLine}
+	}
 	return []string{rule, once + "  " + always + "  " + no, hintLine}
 }
 

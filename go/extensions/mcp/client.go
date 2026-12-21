@@ -146,21 +146,30 @@ func Connect(registry tool.Registry, config string) (func(), error) {
 }
 
 func ConnectProject(registry tool.Registry, root, envConfig string) (func(), error) {
+	var raw string
+	if root != "" {
+		var err error
+		raw, err = fileio.Read(root, ".mcp.json")
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return func() {}, fmt.Errorf(".mcp.json: %w", err)
+		}
+		if err == nil && raw == "" {
+			return func() {}, errors.New(".mcp.json: empty config")
+		}
+	}
+	return ConnectConfigured(registry, root, envConfig, raw)
+}
+
+// ConnectConfigured uses the already checked project configuration, if any.
+func ConnectConfigured(registry tool.Registry, root, envConfig, projectConfig string) (func(), error) {
 	noop := func() {}
 	servers := map[string]ServerConfig{}
-	if root != "" {
-		raw, err := fileio.Read(root, ".mcp.json")
-		if err == nil {
-			parsed, err := ParseConfig(raw)
-			if err != nil {
-				return noop, fmt.Errorf(".mcp.json: %w", err)
-			}
-			for k, v := range parsed {
-				servers[k] = v
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
+	if projectConfig != "" {
+		parsed, err := ParseConfig(projectConfig)
+		if err != nil {
 			return noop, fmt.Errorf(".mcp.json: %w", err)
 		}
+		servers = parsed
 	}
 	if strings.TrimSpace(envConfig) != "" {
 		parsed, err := ParseConfig(envConfig)

@@ -9,13 +9,15 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/AraceaeDai/e-agent/go/internal/output"
+	"github.com/AraceaeDai/e-agent/go/internal/review"
 	"github.com/AraceaeDai/e-agent/go/sdk"
 )
 
 type approval struct {
-	req    sdk.ApprovalRequest
-	reply  chan sdk.ApprovalDecision
-	choice sdk.ApprovalDecision
+	onceOnly bool
+	req      sdk.ApprovalRequest
+	reply    chan sdk.ApprovalDecision
+	choice   sdk.ApprovalDecision
 }
 
 type finished struct {
@@ -61,7 +63,14 @@ func (m *model) closeLiveCells() {
 // The worker owns the session until finished. Only concurrent control methods
 // may be called from the UI while it runs.
 func (m *model) start(input string) tea.Cmd {
+	return m.startTurn(input, m.project.Enabled())
+}
+
+func (m *model) startTurn(input string, autoReview bool) tea.Cmd {
 	ctx, cancel := context.WithCancel(m.ctx)
+	if autoReview {
+		ctx = review.Enable(ctx)
+	}
 	m.cancel = cancel
 	m.busy = true
 	m.busySince = time.Now()
@@ -98,7 +107,7 @@ func (m *model) start(input string) tea.Cmd {
 			if err := reqCtx.Err(); err != nil {
 				return sdk.Deny, err
 			}
-			q := &approval{req: req, reply: make(chan sdk.ApprovalDecision, 1)}
+			q := &approval{req: req, reply: make(chan sdk.ApprovalDecision, 1), onceOnly: m.project.Enabled()}
 			select {
 			case m.events <- q:
 			case <-reqCtx.Done():

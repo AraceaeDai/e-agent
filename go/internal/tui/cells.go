@@ -354,7 +354,7 @@ func (it item) renderTool(w int, expanded bool) []string {
 	}
 	detail := it.detail
 	diffBadge := ""
-	isDiffTool := it.body == "edit_file" || it.body == "write_file"
+	isDiffTool := it.body == "edit_file" || it.body == "multi_edit" || it.body == "write_file"
 	if it.done && it.body == "run_command" {
 		var result struct {
 			Exit           *int

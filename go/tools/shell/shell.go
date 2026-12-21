@@ -10,6 +10,17 @@ import (
 )
 
 func Register(r tool.Registry, ws workspace.Workspace) {
+	var outputs outputCache
+	_, options := ws.(workspace.OptionRunner)
+	_, streaming := ws.(workspace.StreamRunner)
+	if options || streaming {
+		_ = r.AddBuiltin("read_output", tool.Tool{
+			Source: ws.Source(), ReadOnly: true,
+			Description: "Read cached run_command output by output_id. stream is stdout (default) or stderr. UTF-8 byte offset starts at 0. Follow next_offset until eof.",
+			Schema:      tool.Schema("output_id:string stream?:string offset?:integer limit?:integer"),
+			Run:         outputs.read,
+		})
+	}
 	s := tool.Schema("")
 	s["properties"] = tool.Args{
 		"argv":        tool.Args{"type": "array", "items": tool.Args{"type": "string"}},
@@ -41,21 +52,26 @@ func Register(r tool.Registry, ws workspace.Workspace) {
 			}
 			timeout = time.Duration(sec) * time.Second
 		}
-		var emitFn func(string, string)
-		if tool.OutputFunc(ctx) != nil {
-			emitFn = func(_ string, chunk string) {
-				tool.EmitOutput(ctx, chunk)
-			}
+		var capture commandCapture
+		emitFn := func(stream, chunk string) {
+			capture.append(stream, chunk)
+			tool.EmitOutput(ctx, chunk)
 		}
-		if or, ok := ws.(workspace.OptionRunner); ok && (workdir != "" || timeout > 0 || emitFn != nil) {
-			return or.RunWithOptions(ctx, args, workspace.CommandOptions{
+		var result string
+		var err error
+		if or, ok := ws.(workspace.OptionRunner); ok {
+			result, err = or.RunWithOptions(ctx, args, workspace.CommandOptions{
 				Workdir: workdir,
 				Timeout: timeout,
 			}, emitFn)
+		} else if sr, ok := ws.(workspace.StreamRunner); ok {
+			result, err = sr.RunStream(ctx, args, emitFn)
+		} else {
+			return ws.Run(ctx, args)
 		}
-		if sr, ok := ws.(workspace.StreamRunner); ok && emitFn != nil {
-			return sr.RunStream(ctx, args, emitFn)
+		if err != nil || ctx.Err() != nil {
+			return result, err
 		}
-		return ws.Run(ctx, args)
+		return outputs.save(tool.SessionID(ctx), result, &capture), nil
 	}})
 }

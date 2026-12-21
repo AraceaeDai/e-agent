@@ -79,8 +79,10 @@ func FormatToolArgs(toolName, rawArgs string) string {
 	}
 	var summary string
 	switch toolName {
-	case "read_file", "edit_file", "write_file":
+	case "read_file", "edit_file", "multi_edit", "write_file":
 		summary = stringArg(args, "path")
+	case "read_output":
+		summary = stringArg(args, "output_id")
 	case "list_files":
 		p := stringArg(args, "path")
 		pat := stringArg(args, "pattern")

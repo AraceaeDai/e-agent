@@ -3,6 +3,17 @@ package tool
 import "context"
 
 type outputFuncKey struct{}
+type sessionKey struct{}
+
+// WithSessionID scopes transient tool data to the active session.
+func WithSessionID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, sessionKey{}, id)
+}
+
+func SessionID(ctx context.Context) string {
+	id, _ := ctx.Value(sessionKey{}).(string)
+	return id
+}
 
 // WithOutputFunc attaches a streaming output callback to ctx.
 func WithOutputFunc(ctx context.Context, fn func(string)) context.Context {

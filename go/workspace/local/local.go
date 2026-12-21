@@ -582,7 +582,9 @@ func (root Dir) RunWithOptions(ctx context.Context, args []string, opts workspac
 		for {
 			n, rerr := r.Read(tmp)
 			if n > 0 {
-				buf.Write(tmp[:n])
+				// Keep only the preview here. The streaming consumer can retain more.
+				keep := min(n, wirefmt.ClipBytes+1-buf.Len())
+				buf.Write(tmp[:keep])
 				if onOutput != nil {
 					chunk := string(tmp[:n])
 					cbMu.Lock()

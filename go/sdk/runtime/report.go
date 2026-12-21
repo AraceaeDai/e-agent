@@ -11,7 +11,7 @@ import (
 
 func (a *Agent) record(c model.Call, m model.Message) {
 	switch c.Fn.Name {
-	case "edit_file", "write_file":
+	case "edit_file", "multi_edit", "write_file":
 		if strings.HasPrefix(m.Text, "error:") || strings.HasPrefix(m.Text, "denied") ||
 			m.Text == context.Canceled.Error() || m.Text == context.DeadlineExceeded.Error() {
 			return

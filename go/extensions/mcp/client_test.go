@@ -762,6 +762,16 @@ func TestConnectProjectAndWorkspaceContainment(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		envOnly := tool.Registry{}
+		closeEnv, err := ConnectConfigured(envOnly, root, string(envCfg), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		closeEnv()
+		if _, found := envOnly["alpha__info"]; found || envOnly["shared__info"].Run == nil || envOnly["zeta__info"].Run == nil {
+			t.Fatal("untrusted project must load only environment servers")
+		}
+
 		r := tool.Registry{}
 		closeAll, err := ConnectProject(r, root, string(envCfg))
 		if err != nil {
@@ -777,7 +787,16 @@ func TestConnectProjectAndWorkspaceContainment(t *testing.T) {
 		if err != nil {
 			realSubDir = subDir
 		}
-		if !strings.Contains(alphaOut, "tag=from-alpha-file") || !strings.Contains(alphaOut, "cwd="+realSubDir) {
+		// Compare decoded paths so JSON escaping of Windows separators is immaterial.
+		infoText := func(raw string) string {
+			t.Helper()
+			var result struct{ Content []struct{ Text string } }
+			if err := json.Unmarshal([]byte(raw), &result); err != nil || len(result.Content) != 1 {
+				t.Fatalf("invalid MCP result %q: %v", raw, err)
+			}
+			return result.Content[0].Text
+		}
+		if !strings.Contains(infoText(alphaOut), "cwd="+realSubDir+"|tag=from-alpha-file") {
 			t.Fatalf("alpha__info unexpected output: %s (want cwd=%s)", alphaOut, realSubDir)
 		}
 
@@ -789,7 +808,7 @@ func TestConnectProjectAndWorkspaceContainment(t *testing.T) {
 		if err != nil {
 			realRoot = root
 		}
-		if !strings.Contains(sharedOut, "tag=from-shared-env") || !strings.Contains(sharedOut, "cwd="+realRoot) {
+		if !strings.Contains(infoText(sharedOut), "cwd="+realRoot+"|tag=from-shared-env") {
 			t.Fatalf("shared__info should use EAGENT_MCP override and root cwd, got: %s", sharedOut)
 		}
 
