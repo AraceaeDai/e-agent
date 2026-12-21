@@ -37,7 +37,7 @@ type Agent struct {
 	// ReadTracker versions) to generated summaries so compaction never drops it.
 	CompactKeepNote func(*session.Session) string
 	// PruneRatio, when in (0, 1), proactively folds older verbose tool outputs once
-	// estimated context usage crosses PruneRatio * Window (e.g. 0.60).
+	// estimated context usage crosses PruneRatio * Window. New defaults to 0.8.
 	PruneRatio float64
 	// SystemPrompt overrides the default local-disk prompt when PromptBuilder is nil.
 	SystemPrompt string
@@ -83,6 +83,7 @@ func New(root string, m model.Model, r tool.Registry) *Agent {
 		Tools:          r,
 		Window:         32768,
 		Reserve:        2048,
+		PruneRatio:     0.8,
 		Limit:          20,
 		MaxRepeatCalls: 3,
 	}
