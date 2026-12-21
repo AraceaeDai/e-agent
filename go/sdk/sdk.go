@@ -33,6 +33,7 @@ type Tool = tool.Tool
 type ToolOutputPayload = tool.Output
 type Registry = tool.Registry
 type Session = session.Session
+type TrackedFile = session.TrackedFile
 type Skill = skill.Skill
 type SkillProvider = skill.Provider
 type SliceSkillProvider = skill.SliceProvider
