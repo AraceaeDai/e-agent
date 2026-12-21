@@ -89,8 +89,23 @@ func (a *Session) RestoreSnapshot(data []byte) ([]model.Message, error) {
 	return a.applyRestored(s)
 }
 
+func (s *Session) validCut() bool {
+	if s.Cut == 0 {
+		return true
+	}
+	if s.Cut < 0 || s.Cut > len(s.History) || strings.TrimSpace(s.Summary) == "" {
+		return false
+	}
+	prev := s.History[s.Cut-1]
+	if s.Cut == len(s.History) {
+		return prev.Role == "assistant" && len(prev.Calls) == 0
+	}
+	next := s.History[s.Cut]
+	return next.Role == "user" || (prev.Role == "tool" && next.Role == "assistant" && len(next.Calls) > 0)
+}
+
 func (a *Session) applyRestored(s Session) ([]model.Message, error) {
-	if s.Cut < 0 || s.Cut > len(s.History) || (s.Cut > 0 && (s.Summary == "" || s.Cut == len(s.History) || s.History[s.Cut].Role != "user")) {
+	if !s.validCut() {
 		return nil, errors.New("invalid summary")
 	}
 	var pending []model.Call
