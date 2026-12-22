@@ -52,6 +52,20 @@ CLI、逐行终端和全屏终端 SHALL 支持选择 Chat Completions、Response
 - **WHEN** 用户输入 `/model anthropic/example`，随后输入 `/model next`
 - **THEN** 两次都使用 Anthropic 服务和相应凭证，第二次使用模型 `next`
 
+### Requirement: 动态获取模型列表
+
+逐行终端和全屏终端执行 `/model` 时 SHALL 查询已配置凭证的模型服务和本地 Codex，按服务显示模型并在进程内缓存结果。列表请求 MUST NOT 包含会话内容或其他服务的凭证。用户 SHALL 能直接输入列表外的模型名。
+
+#### Scenario: 刷新模型列表
+
+- **WHEN** 用户执行 `/model --refresh` 或在模型选择器内按 Ctrl+R
+- **THEN** 终端跳过缓存重新查询，保留当前模型和筛选词，关闭选择器后到达的结果不会重新打开选择器
+
+#### Scenario: 某个 API 无法列出模型
+
+- **WHEN** 某个 API 请求超时、返回空列表或查询失败
+- **THEN** 终端保留其他服务的查询结果，提示失败的服务并显示其上次成功的列表，没有缓存时使用预设项
+
 ### Requirement: ChatGPT 订阅登录与工具隔离
 
 订阅模式 MUST 通过本地 Codex 管理浏览器或设备码登录，MUST 检查账户类型和临时线程隔离状态。e-agent 不存储 OAuth 令牌，订阅失败时 MUST NOT 自动切换到 API Key。

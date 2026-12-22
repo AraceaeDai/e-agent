@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/AraceaeDai/e-agent/go/internal/fileio"
 	"github.com/AraceaeDai/e-agent/go/providers/codex"
@@ -17,15 +18,18 @@ import (
 
 // State is shared by both terminal interfaces. Only mutate it between turns.
 type State struct {
-	prices      prices
-	Name, Level string
-	Stream      bool
-	Catalog     codex.Catalog
-	CatalogErr  error
+	prices       prices
+	Name, Level  string
+	Stream       bool
+	Catalog      codex.Catalog
+	CatalogErr   error
+	codexChecked time.Time
+	apiModels    []apiModels
 }
 
 func (s *State) LoadCatalog(ctx context.Context) {
 	s.Catalog, s.CatalogErr = codex.Discover(ctx)
+	s.codexChecked = time.Now()
 }
 
 func (s *State) Actual() string {

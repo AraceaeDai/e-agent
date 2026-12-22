@@ -1,7 +1,10 @@
 package cli
 
 import (
+	"context"
 	"fmt"
+	"os"
+	"os/signal"
 	"strings"
 
 	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
@@ -108,16 +111,25 @@ func localWithConfig(a *sdk.Agent, cfg *runtimeConfig, s string) string {
 	case s == "/model" || strings.HasPrefix(s, "/model "):
 		state := cfg.models(a)
 		name := strings.TrimSpace(strings.TrimPrefix(s, "/model"))
-		if name != "" {
+		if name != "" && name != "--refresh" {
 			if err := state.Switch(a, name); err != nil {
 				return err.Error()
 			}
 			return "model: " + state.Name
 		}
-		if state.Name == "" {
-			return "usage: /model <name>"
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		next := state.Discover(ctx, name == "--refresh")
+		if ctx.Err() != nil {
+			return "已取消读取模型列表"
+		}
+		if err := state.ApplyCatalog(a, next); err != nil {
+			return err.Error()
 		}
 		msg := "model: " + state.Name
+		if state.Name == "" {
+			msg = "usage: /model <name>"
+		}
 		if state.Actual() != state.Name {
 			msg += " → " + state.Actual()
 		}
@@ -127,10 +139,13 @@ func localWithConfig(a *sdk.Agent, cfg *runtimeConfig, s string) string {
 		for _, entry := range state.Catalog.Models {
 			msg += "\nchatgpt/" + entry.ID + "  " + strings.Join(entry.Levels, " ")
 		}
-		if state.CatalogErr != nil {
-			msg += "\n无法读取 Codex 模型列表，可手动输入模型名"
+		if names := state.APIChoices(); len(names) > 0 {
+			msg += "\n" + strings.Join(names, "\n")
 		}
-		return msg
+		if notice := state.CatalogNotice(); notice != "" {
+			msg += "\n" + notice
+		}
+		return msg + "\n/model --refresh 刷新列表"
 	case models.IsThinking(s):
 		st := cfg.models(a)
 		arg, save := models.ThinkingArgs(s)

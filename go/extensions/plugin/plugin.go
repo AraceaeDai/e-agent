@@ -9,7 +9,7 @@ import (
 	"github.com/AraceaeDai/e-agent/go/sdk/tool"
 )
 
-const Builtins = "/help /exit /steer <text> /follow <text> /cancel /new /sessions /cost /resume <id> /compact /skills /skill <name> /plan /build /trust [on|off] /model <name> /thinking [level] [--save] /reasoning /login [--device-auth]"
+const Builtins = "/help /exit /steer <text> /follow <text> /cancel /new /sessions /cost /resume <id> /compact /skills /skill <name> /plan /build /trust [on|off] /model [<name>|--refresh] /thinking [level] [--save] /reasoning /login [--device-auth]"
 
 func builtinCommandNames() map[string]bool {
 	names := map[string]bool{}

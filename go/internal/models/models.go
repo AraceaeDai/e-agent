@@ -91,6 +91,32 @@ func split(name string) (string, string) {
 	return "openai", name
 }
 
+// Keep discovery and inference on exactly the same endpoint and credentials.
+func apiClient(p string) native.Client {
+	c := native.Client{Provider: p}
+	switch p {
+	case "openai":
+		cfg := openai.ConfigFromEnv()
+		c.BaseURL, c.Key = cfg.BaseURL, cfg.APIKey
+	case "responses":
+		// Never send a dedicated Responses key to a legacy compatibility proxy.
+		base := "https://api.openai.com/v1"
+		c.Key = env("OPENAI_RESPONSES_API_KEY", "")
+		if c.Key == "" {
+			c.Key = os.Getenv("OPENAI_API_KEY")
+			base = env("OPENAI_BASE_URL", base)
+		}
+		c.BaseURL = env("OPENAI_RESPONSES_BASE_URL", base)
+	case "anthropic":
+		c.BaseURL = env("ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1")
+		c.Key = env("ANTHROPIC_API_KEY", "")
+	case "gemini":
+		c.BaseURL = env("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta")
+		c.Key = env("GEMINI_API_KEY", os.Getenv("GOOGLE_API_KEY"))
+	}
+	return c
+}
+
 func (s *State) bind(a *sdk.Agent) {
 	p, name := split(s.Name)
 	reasoning := s.Level
@@ -106,24 +132,8 @@ func (s *State) bind(a *sdk.Agent) {
 		client := codex.Client{Model: name, Reasoning: reasoning}
 		online, streaming = client.Online, client.Stream
 	default:
-		c := native.Client{Provider: p, Model: name, Reasoning: reasoning}
-		switch p {
-		case "responses":
-			// Never send a dedicated Responses key to a legacy compatibility proxy.
-			base := "https://api.openai.com/v1"
-			c.Key = env("OPENAI_RESPONSES_API_KEY", "")
-			if c.Key == "" {
-				c.Key = os.Getenv("OPENAI_API_KEY")
-				base = env("OPENAI_BASE_URL", base)
-			}
-			c.BaseURL = env("OPENAI_RESPONSES_BASE_URL", base)
-		case "anthropic":
-			c.BaseURL = env("ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1")
-			c.Key = env("ANTHROPIC_API_KEY", "")
-		case "gemini":
-			c.BaseURL = env("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta")
-			c.Key = env("GEMINI_API_KEY", os.Getenv("GOOGLE_API_KEY"))
-		}
+		c := apiClient(p)
+		c.Model, c.Reasoning = name, reasoning
 		online, streaming = c.Online, c.Stream
 	}
 	a.Model, streaming = s.prices.wrap(p+"/"+name, online, streaming)

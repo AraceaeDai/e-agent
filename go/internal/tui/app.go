@@ -427,7 +427,7 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 	case "/exit":
 		return tea.Quit
 	case "/help":
-		m.add("操作", "/ 打开命令列表   @ 引用文件或附加图片   Windows Ctrl+V / Alt+V 粘贴截图\nShift+Tab 切换只读规划   ↑↓ 选择/历史   Enter 确认\nAlt+Enter 换行   PgUp/PgDn 翻页   Ctrl+O 展开工具与思考   Ctrl+T 内联全屏记录\n/ui（或 /open-tui）打开界面与底栏设置   /login 登录 ChatGPT 订阅   /model 选择模型   /cost 查看费用\n/thinking 调整推理强度   Ctrl+R 循环   选择器内 Ctrl+S 保存默认值   /skills 选择技能\n/inline 与 /fullscreen 切换视口   运行中 Enter 补充指令，Tab 排队，Esc 取消\n/trust 查看状态，/trust on 信任项目并启用 AI 逐次审批，/trust off 撤销\n审批时 y 允许一次，a 本会话允许（仅手动模式），n/Esc 拒绝，←→ 选择后 Enter 确认")
+		m.add("操作", "/ 打开命令列表   @ 引用文件或附加图片   Windows Ctrl+V / Alt+V 粘贴截图\nShift+Tab 切换只读规划   ↑↓ 选择/历史   Enter 确认\nAlt+Enter 换行   PgUp/PgDn 翻页   Ctrl+O 展开工具与思考   Ctrl+T 内联全屏记录\n/ui（或 /open-tui）打开界面与底栏设置   /login 登录 ChatGPT 订阅   /model 选择模型   /model --refresh 刷新列表   /cost 查看费用\n/thinking 调整推理强度   Ctrl+R 循环   选择器内 Ctrl+S 保存默认值   /skills 选择技能\n/inline 与 /fullscreen 切换视口   运行中 Enter 补充指令，Tab 排队，Esc 取消\n/trust 查看状态，/trust on 信任项目并启用 AI 逐次审批，/trust off 撤销\n审批时 y 允许一次，a 本会话允许（仅手动模式），n/Esc 拒绝，←→ 选择后 Enter 确认")
 		return m.flushInlineCmd()
 	case "/ui", "/open-tui":
 		openSettingsModal(m)
@@ -453,12 +453,9 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 			return m.flushInlineCmd()
 		}
 		return tea.ExecProcess(cmd, func(err error) tea.Msg { return loginResult{err} })
-	case "/model":
+	case "/model", "/model --refresh":
 		openModelPicker(m)
-		if m.selection.Catalog.Models == nil {
-			return m.fetchCatalog()
-		}
-		return nil
+		return m.fetchCatalog(s == "/model --refresh")
 	case "/skills":
 		openSkillsPicker(m)
 		return nil
@@ -572,15 +569,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.selected >= 0 && m.selected < len(opts) {
 				selected = opts[m.selected].cmd
 			}
-			m.selection.Catalog, m.selection.CatalogErr = v.catalog, v.err
-			if v.err == nil && m.selection.Name == "chatgpt/auto" {
-				level := m.selection.Level
-				if err := m.selection.Start(m.agent, "chatgpt", "auto", level); err != nil {
-					m.notice = err.Error()
-				}
-				m.syncModel()
-			}
+			err := m.selection.ApplyCatalog(m.agent, v.state)
+			m.syncModel()
 			openModelPicker(m)
+			if err != nil {
+				m.notice = err.Error()
+			}
 			for i, c := range m.pane.top().(*pickerModal).filtered(m.editor.Value()) {
 				if c.cmd == selected {
 					m.selected = i
