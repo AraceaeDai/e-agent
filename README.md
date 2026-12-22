@@ -47,7 +47,16 @@ go install github.com/AraceaeDai/e-agent/go/cmd/eagent@latest
 
 安装完成后可运行 `eagent --version` 验证版本；如需指定版本，可在执行前设置 `EAGENT_VERSION=v0.1.0`（PowerShell 中设置 `$env:EAGENT_VERSION = "v0.1.0"`）；如需卸载，可传入 `--uninstall`（[install.sh](scripts/install.sh)）或 `-Uninstall`（[install.ps1](scripts/install.ps1)），卸载不会删除会话与配置目录。
 
-使用前先在环境中设置 `OPENAI_API_KEY` 和 `OPENAI_MODEL`（兼容 Chat Completions 的其他服务可设置 `OPENAI_BASE_URL`），然后在目标项目目录运行 `eagent`。输入 `/help` 查看命令，`/sessions` 查看会话，`/exit` 退出；这些本地命令无需模型密钥。
+**使用 ChatGPT 订阅**。先安装 [Codex CLI](https://developers.openai.com/codex/cli/)，确保终端能运行 `codex`。如果已经在 Codex CLI 用 ChatGPT 登录，可直接执行第二条命令。
+
+```sh
+eagent login chatgpt
+eagent --provider chatgpt --stream
+```
+
+也可以在交互终端输入 `/login`。凭证由 Codex 管理，适用账号的 Codex 使用额度。订阅模式不会自动改用 API Key。详见[切换模型与登录](go/README.md#模型与登录)。
+
+**使用 API Key**。默认在环境中设置 `OPENAI_API_KEY` 和 `OPENAI_MODEL`（兼容 Chat Completions 的其他服务可设置 `OPENAI_BASE_URL`），然后在目标项目目录运行 `eagent`。输入 `/help` 查看命令，`/sessions` 查看会话，`/exit` 退出；这些本地命令无需模型密钥。
 
 ### 从源码运行
 

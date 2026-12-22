@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/AraceaeDai/e-agent/go/internal/models"
 	"github.com/AraceaeDai/e-agent/go/sdk"
 	sdkmodel "github.com/AraceaeDai/e-agent/go/sdk/model"
 	"github.com/AraceaeDai/e-agent/go/sdk/session"
@@ -396,6 +397,11 @@ var curatedModelNames = []string{
 	"qwen3-coder",
 	"kimi-k2",
 	"glm-4.5",
+	"chatgpt/auto",
+	"chatgpt/gpt-5.4",
+	"responses/gpt-5.4",
+	"anthropic/claude-sonnet-5-6",
+	"gemini/gemini-3.5-flash",
 }
 
 func openModelPicker(m *model) {
@@ -409,6 +415,9 @@ func openModelPicker(m *model) {
 		}
 		seen[name] = true
 		hint := fmt.Sprintf("窗口 %dk", sdkmodel.DefaultWindow(name)/1000)
+		if strings.HasPrefix(name, "chatgpt/") {
+			hint = "ChatGPT 订阅 · " + hint
+		}
 		if current {
 			hint = "当前 · " + hint
 		}
@@ -416,6 +425,9 @@ func openModelPicker(m *model) {
 	}
 	addModel(m.name, true)
 	for _, name := range curatedModelNames {
+		if models.Qualified(m.name) && !strings.Contains(name, "/") {
+			name = "openai/" + name
+		}
 		addModel(name, false)
 	}
 	m.selected = 0

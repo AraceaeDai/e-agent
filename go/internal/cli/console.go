@@ -101,6 +101,14 @@ func consoleWithConfig(a *sdk.Agent, in io.Reader, out io.Writer, interactive bo
 					fmt.Fprintln(out, tmpl.Name)
 				}
 			}
+		case s == "/login" || s == "/login chatgpt" || s == "/login --device-auth":
+			if !interactive {
+				fmt.Fprintln(out, "请在交互终端运行 eagent login chatgpt")
+				continue
+			}
+			if auth(strings.Fields(strings.TrimPrefix(s, "/")), out) == 0 {
+				fmt.Fprintln(out, localWithConfig(a, cfg, "/model chatgpt/auto"))
+			}
 		case s == "/compact":
 			runCompact(a, out)
 		case strings.HasPrefix(s, "/"):

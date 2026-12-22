@@ -42,3 +42,31 @@
 
 - **WHEN** 同一文本或工具字段的多个片段拼成当前密钥
 - **THEN** 回调和最终结果不暴露该字段中的密钥，工具字段命中时返回错误
+
+### Requirement: 选择模型服务
+
+CLI、逐行终端和全屏终端 SHALL 支持选择 Chat Completions、Responses、Anthropic Messages、Gemini 与 ChatGPT 订阅。默认保留原有兼容接口。切换时 SHALL 同时更新普通与已启用的流式调用，保留历史和显式窗口设置。
+
+#### Scenario: 跨服务切换
+
+- **WHEN** 用户输入 `/model anthropic/example`，随后输入 `/model next`
+- **THEN** 两次都使用 Anthropic 服务和相应凭证，第二次使用模型 `next`
+
+### Requirement: ChatGPT 订阅登录与工具隔离
+
+订阅模式 MUST 通过本地 Codex 管理浏览器或设备码登录，MUST 检查账户类型和临时线程隔离状态。e-agent 不存储 OAuth 令牌，订阅失败时 MUST NOT 自动切换到 API Key。
+
+#### Scenario: 没有订阅登录
+
+- **WHEN** 用户选择订阅模式，但 Codex 未登录或只登录了 API Key
+- **THEN** 返回登录提示，不启动模型线程
+
+#### Scenario: 工具调用交回本地审批
+
+- **WHEN** Codex 确认隔离并请求一个本次声明的工具
+- **THEN** 由 e-agent 原有策略与审批流程处理，下一步可看到工具结果或拒绝信息
+
+#### Scenario: 客户端不支持隔离
+
+- **WHEN** Codex 未确认独立的临时线程或动态工具隔离
+- **THEN** 停止请求，不发送历史和用户输入，不执行工具
