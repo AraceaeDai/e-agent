@@ -89,6 +89,7 @@ docker compose -f deploy/docker/compose.yaml run --rm agent setup
 | 了解模型配置、快捷键和权限 | [运行说明](go/README.md) |
 | 在 Go 程序中调用 Agent | [独立 SDK 示例](examples/sdk/main.go)，在 `examples/sdk/` 运行 `go run .` |
 | 理解包依赖和调用链 | [架构导读](docs/architecture.md)、[平台设计](docs/superpowers/specs/2026-12-07-agent-platform-design.md) |
+| 比较代理的联网、浏览器、读图和办公能力 | [20 道综合测评题与评分规则](docs/agent-evaluation.md) |
 | 查询当前功能约定 | [OpenSpec 规格](openspec/specs) |
 
 ## 参与贡献
