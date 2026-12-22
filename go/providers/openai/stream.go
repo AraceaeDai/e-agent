@@ -9,6 +9,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/AraceaeDai/e-agent/go/providers/internal/stream"
 	"github.com/AraceaeDai/e-agent/go/sdk/model"
 )
 
@@ -35,33 +36,7 @@ type chunk struct {
 	Usage   *usage
 }
 
-// Hold only the suffix that could become a credential in the next fragment.
-type field struct {
-	value   strings.Builder
-	pending string
-}
-
-func (f *field) append(part, key string, final, redact bool) (string, error) {
-	s := f.pending + part
-	if strings.Contains(s, key) {
-		if !redact {
-			return "", errStream
-		}
-		s = strings.ReplaceAll(s, key, "[redacted]")
-	}
-	f.pending = ""
-	if !final {
-		for n := min(len(key)-1, len(s)); n > 0; n-- {
-			if strings.HasSuffix(s, key[:n]) {
-				f.pending = s[len(s)-n:]
-				s = s[:len(s)-n]
-				break
-			}
-		}
-	}
-	f.value.WriteString(s)
-	return s, nil
-}
+type field = stream.Field
 
 type partialCall struct{ id, name, args field }
 type assembly struct {
@@ -88,15 +63,15 @@ func (a *assembly) tool(i int, f fragment, final bool) error {
 		c = &partialCall{}
 		a.calls[i] = c
 	}
-	id, err := c.id.append(f.ID, a.key, final, false)
+	id, err := c.id.Append(f.ID, a.key, final, false)
 	if err != nil {
 		return err
 	}
-	name, err := c.name.append(f.Function.Name, a.key, final, false)
+	name, err := c.name.Append(f.Function.Name, a.key, final, false)
 	if err != nil {
 		return err
 	}
-	args, err := c.args.append(f.Function.Arguments, a.key, final, false)
+	args, err := c.args.Append(f.Function.Arguments, a.key, final, false)
 	if err != nil {
 		return err
 	}
@@ -121,9 +96,9 @@ func (a *assembly) consume(data string) error {
 	if c.Delta.Role != "" && c.Delta.Role != "assistant" {
 		return errStream
 	}
-	reasoning, _ := a.reasoning.append(c.Delta.Reasoning, a.key, false, true)
+	reasoning, _ := a.reasoning.Append(c.Delta.Reasoning, a.key, false, true)
 	a.send(model.Delta{Reasoning: reasoning})
-	text, _ := a.text.append(c.Delta.Content, a.key, false, true)
+	text, _ := a.text.Append(c.Delta.Content, a.key, false, true)
 	a.send(model.Delta{Text: text})
 	for _, f := range c.Delta.Calls {
 		if f.Index == nil {
@@ -146,14 +121,14 @@ func (a *assembly) complete() (model.Message, error) {
 	if (len(a.calls) == 0 && a.finish != "stop") || (len(a.calls) > 0 && a.finish != "tool_calls") {
 		return model.Message{}, errStream
 	}
-	reasoningTail, _ := a.reasoning.append("", a.key, true, true)
+	reasoningTail, _ := a.reasoning.Append("", a.key, true, true)
 	a.send(model.Delta{Reasoning: reasoningTail})
-	tail, _ := a.text.append("", a.key, true, true)
+	tail, _ := a.text.Append("", a.key, true, true)
 	a.send(model.Delta{Text: tail})
 	m := model.Message{
 		Role:      "assistant",
-		Text:      a.text.value.String(),
-		Reasoning: a.reasoning.value.String(),
+		Text:      a.text.String(),
+		Reasoning: a.reasoning.String(),
 		Usage:     a.usage,
 	}
 	if len(a.calls) == 0 && strings.TrimSpace(m.Text) == "" {
@@ -168,7 +143,7 @@ func (a *assembly) complete() (model.Message, error) {
 		if err := a.tool(i, fragment{}, true); err != nil {
 			return model.Message{}, err
 		}
-		id, name, args := c.id.value.String(), c.name.value.String(), c.args.value.String()
+		id, name, args := c.id.String(), c.name.String(), c.args.String()
 		var obj map[string]json.RawMessage
 		if id == "" || ids[id] || name == "" || json.Unmarshal([]byte(args), &obj) != nil || obj == nil {
 			return model.Message{}, errStream

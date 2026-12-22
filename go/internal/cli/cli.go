@@ -20,13 +20,12 @@ import (
 	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
 	"github.com/AraceaeDai/e-agent/go/extensions/skill"
 	"github.com/AraceaeDai/e-agent/go/internal/fileio"
+	"github.com/AraceaeDai/e-agent/go/internal/models"
 	"github.com/AraceaeDai/e-agent/go/internal/output"
 	"github.com/AraceaeDai/e-agent/go/internal/review"
 	"github.com/AraceaeDai/e-agent/go/internal/tui"
-	"github.com/AraceaeDai/e-agent/go/providers/openai"
 	"github.com/AraceaeDai/e-agent/go/sdk"
 	"github.com/AraceaeDai/e-agent/go/sdk/event"
-	"github.com/AraceaeDai/e-agent/go/sdk/model"
 	"github.com/AraceaeDai/e-agent/go/sdk/policy"
 	"github.com/charmbracelet/x/term"
 )
@@ -62,10 +61,14 @@ func Run(in io.Reader, out io.Writer) {
 }
 
 func RunArgs(args []string, in io.Reader, out io.Writer) int {
+	if len(args) > 0 && (args[0] == "login" || args[0] == "logout") {
+		return auth(args, out)
+	}
 	fs := flag.NewFlagSet("eagent", flag.ContinueOnError)
 	fs.SetOutput(out)
 
 	var (
+		provider      string
 		modelName     string
 		dir           string
 		resumeID      string
@@ -79,6 +82,7 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 		jsonOutput    bool
 		showVersion   bool
 	)
+	fs.StringVar(&provider, "provider", "", "openai, chatgpt (eagent login chatgpt), responses, anthropic, gemini")
 	fs.StringVar(&modelName, "model", "", "override model name")
 	fs.StringVar(&dir, "dir", "", "project workspace root directory")
 	fs.StringVar(&resumeID, "resume", "", "resume session by ID")
@@ -151,21 +155,10 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 	}
 
 	useStream := stream || os.Getenv("EAGENT_STREAM") == "1"
-	if modelName != "" || reasoning != "" || useStream {
-		cfg := openai.ConfigFromEnv()
-		if modelName != "" {
-			cfg.Model = modelName
-		}
-		if reasoning != "" {
-			cfg.Reasoning = reasoning
-		}
-		client := openai.NewClient(cfg)
-		if modelName != "" || reasoning != "" {
-			a.Model = client.Online
-		}
-		if useStream {
-			a.Stream = client.Stream
-		}
+	effectiveModel, err := models.Select(a, provider, "", modelName, reasoning, useStream)
+	if err != nil {
+		fmt.Fprintln(out, err)
+		return 2
 	}
 
 	project, e := review.Load(a.Root)
@@ -183,10 +176,6 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 		a.Policy = buildPolicy
 	}
 
-	effectiveModel := strings.TrimSpace(modelName)
-	if effectiveModel == "" {
-		effectiveModel = strings.TrimSpace(os.Getenv("OPENAI_MODEL"))
-	}
 	if s := os.Getenv("EAGENT_WINDOW"); s != "" {
 		n, e := strconv.Atoi(s)
 		if e != nil || n <= a.Reserve {
@@ -194,8 +183,6 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 			return 1
 		}
 		a.Window = n
-	} else if effectiveModel != "" {
-		a.Window = model.DefaultWindow(effectiveModel)
 	}
 
 	if d, e := os.UserConfigDir(); e == nil {
@@ -309,10 +296,10 @@ func runSingleShot(ctx context.Context, a *sdk.Agent, prompt string, out io.Writ
 func runSingleShotJSON(ctx context.Context, a *sdk.Agent, prompt string, out io.Writer) int {
 	prevEvent := a.OnEvent
 	defer func() { a.OnEvent = prevEvent }()
-	secret := os.Getenv("OPENAI_API_KEY")
+	secrets := []string{os.Getenv("OPENAI_API_KEY"), os.Getenv("OPENAI_RESPONSES_API_KEY"), os.Getenv("ANTHROPIC_API_KEY"), os.Getenv("GEMINI_API_KEY"), os.Getenv("GOOGLE_API_KEY")}
 	var mu sync.Mutex
 	a.OnEvent = func(e sdk.Event) {
-		safe := event.Redact(e, secret)
+		safe := event.Redact(e, secrets...)
 		b, err := json.Marshal(safe)
 		if err != nil {
 			return

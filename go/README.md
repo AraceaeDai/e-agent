@@ -25,7 +25,7 @@ go install github.com/AraceaeDai/e-agent/go/cmd/eagent@latest
 powershell -c "irm https://raw.githubusercontent.com/AraceaeDai/e-agent/main/scripts/install.ps1 | iex"
 ```
 
-如需从本地源码构建运行，在 PowerShell 中执行以下命令。提前通过本地环境提供 OPENAI_API_KEY。OPENAI_BASE_URL 可选，默认使用 OpenAI 的 /v1 地址。模型须支持 Chat Completions 工具调用。
+如需从本地源码构建运行，在 PowerShell 中执行以下命令。下面以 OpenAI 兼容接口为例，需要提供 `OPENAI_API_KEY`。也可以在构建后使用下文的 ChatGPT 登录方式。
 
 ```powershell
 $env:OPENAI_MODEL = "<模型名>"
@@ -36,15 +36,54 @@ go build -o "$env:TEMP/eagent.exe" ./cmd/eagent
 
 无模型配置也可以使用本地命令。输入 `/help` 查看列表，`/sessions` 查找记录，`/resume <id>` 恢复，`/new` 新建。用 `/plan` 与 `/build` 切换只读规划与读写构建模式，用 `/model <name>` 在会话中切换模型。用 `/skills` 和 `/skill <name>` 选择说明（模型也可按需调用 `read_skill` 读取完整技能），`/compact` 压缩发送给模型的历史。项目可在 `.agents/commands/<name>.md` 定义自定义斜杠命令模板（支持 frontmatter `description` 与 `$ARGUMENTS` 参数展开）。退出用 `/exit`。
 
+## 模型与登录
+
+### ChatGPT 订阅
+
+安装 [Codex CLI](https://developers.openai.com/codex/cli/)，确认 `codex --version` 可用。本地用 0.179.0 验证过隔离工具协议。旧版本如果没有 `isolatedDynamicTools` 或 `thread/inject_items`，请先更新。仓库的 Docker 镜像没有预装 Codex。
+
+```sh
+eagent login chatgpt
+eagent login status
+eagent --provider chatgpt --stream
+```
+
+- 登录默认打开浏览器。无浏览器环境可用 `eagent login chatgpt --device-auth`。只在官方页面输入本机显示的设备码。使用当前 Codex CLI 的 ChatGPT 登录时可跳过登录步骤。
+- 全屏和逐行交互模式都可以用 `/login` 或 `/login --device-auth` 登录并切换到 `chatgpt/auto`。也可直接用 `/model chatgpt/auto` 复用已有登录。顶层 `login` 命令只登录。要默认使用订阅，在启动环境设置 `EAGENT_PROVIDER=chatgpt`。
+- `auto` 使用 Codex 默认模型。指定模型可用 `--model chatgpt/gpt-5.4` 或 `/model chatgpt/gpt-5.4`，可用模型和额度取决于账号与工作区。仅登录了 API Key、登录过期或额度耗尽时，订阅请求会失败，不会切换到 API 计费。
+- [Codex 负责登录、保存和刷新凭证](https://developers.openai.com/codex/auth/)。`eagent logout chatgpt` 会调用 `codex logout`，同时影响共享该登录的 Codex 客户端。使用前确认当前账户和 `CODEX_HOME`。不要将凭证放进项目或会话。
+- 每个模型步骤会启动一个本地 [Codex app-server](https://developers.openai.com/codex/app-server/) 临时线程，将当前上下文和工具定义传给它。只有服务确认隔离后才继续。每步接收一个工具请求，由 e-agent 执行审批和调用，再将结果送入下一步。多工具任务可能需要更多轮次，工具请求返回时尚未上报的用量不会计入统计。
+
+### 原生 API 与兼容接口
+
+| `--provider` | 接口 | 凭证变量 | 默认模型变量 | 服务地址变量 |
+| --- | --- | --- | --- | --- |
+| `chatgpt` | Codex 订阅 | Codex 登录 | `CHATGPT_MODEL`（默认 `auto`） | 由 Codex 管理 |
+| `openai`（默认） | Chat Completions | `OPENAI_API_KEY` | `OPENAI_MODEL` | `OPENAI_BASE_URL` |
+| `responses` | OpenAI Responses | `OPENAI_RESPONSES_API_KEY` 或 `OPENAI_API_KEY` | `OPENAI_RESPONSES_MODEL` | `OPENAI_RESPONSES_BASE_URL` 或 `OPENAI_BASE_URL` |
+| `anthropic` | Anthropic Messages | `ANTHROPIC_API_KEY` | `ANTHROPIC_MODEL` | `ANTHROPIC_BASE_URL` |
+| `gemini` | Gemini streamGenerateContent | `GEMINI_API_KEY` 或 `GOOGLE_API_KEY` | `GEMINI_MODEL` | `GEMINI_BASE_URL` |
+
+OpenAI 和 Anthropic 地址应包含 `/v1`，Gemini 包含 `/v1beta`。设置专用 Responses 密钥后，默认地址为 `https://api.openai.com/v1`，不继承原兼容接口的地址。新增的三个 API 适配器使用 SSE，`--stream` 控制增量展示。推理强度选项适用于支持相应参数的 OpenAI 模型和 Codex。
+
+```sh
+eagent --provider responses --model gpt-5.4
+eagent --model anthropic/claude-sonnet-5-6 --stream
+eagent --model gemini/gemini-3.5-flash -p "解释项目结构"
+```
+
+可用 `EAGENT_PROVIDER` 指定默认服务，也可直接在 `--model` 或 `/model` 中写 `服务/模型`。会话内无前缀的模型名沿用当前服务，`/model openai/deepseek-chat` 切回原兼容接口。切换时保留会话，新服务将收到当前上下文，包括历史工具结果。若不希望传递旧内容，请先执行 `/new`。
+
 ### 命令行参数
 
 | 参数 | 说明 |
 | --- | --- |
+| `--provider <name>` | 选择模型服务，支持 `chatgpt`、`openai`、`responses`、`anthropic`、`gemini` |
 | `--model <name>` | 覆盖模型名称；未设置 `EAGENT_WINDOW` 时按模型名自动匹配默认上下文窗口 |
 | `--dir <path>` | 指定项目工作区根目录 |
 | `--resume <id>` | 按会话编号恢复已有会话 |
 | `-p`, `--prompt <text>` | 单次非交互执行一条指令后退出 |
-| `--json` | 配合 `-p`/`--prompt` 按行输出脱敏后的 NDJSON 事件流（自动隐去 `OPENAI_API_KEY`） |
+| `--json` | 配合 `-p`/`--prompt` 按行输出脱敏后的 NDJSON 事件流（隐去已配置的模型 API 密钥） |
 | `--plan` | 以规划模式启动，拒绝 `write_file`、`edit_file` 和 `multi_edit`。手动审批模式下按只读命令规则放行 |
 | `--allow-readonly` | 手动审批模式下按规则放行部分命令（包括会执行项目代码的 `go test`）。AI 审批开启时仍逐次审批 |
 | `--reasoning <mode>` | 覆盖推理思考模式（`enabled`、`disabled`、`low`、`medium`、`high`） |
@@ -89,7 +128,7 @@ go build -o "$env:TEMP/eagent.exe" ./cmd/eagent
 
 ## 流式响应和运行控制
 
-默认使用普通请求。若服务支持 Chat Completions SSE 和 `stream_options.include_usage`，启动时传入 `--stream` 或设置 `$env:EAGENT_STREAM = "1"`。终端按换行稳态提交增量 Markdown 文本与推理思考内容，有用量时显示服务报告的 token 数（含 `cached` 与 `reasoning` 细分计数）。断流时本次未完成的回复不会进入历史，也不会执行其中的工具。
+默认的 Chat Completions 接口使用普通请求。若服务支持 Chat Completions SSE 和 `stream_options.include_usage`，启动时传入 `--stream` 或设置 `$env:EAGENT_STREAM = "1"`。终端按换行稳态提交增量 Markdown 文本与推理思考内容，有用量时显示服务报告的 token 数（含 `cached` 与 `reasoning` 细分计数）。断流时本次未完成的回复不会进入历史，也不会执行其中的工具。
 
 在交互终端运行任务时，可以输入以下命令。
 

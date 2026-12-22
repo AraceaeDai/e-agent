@@ -14,10 +14,10 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
+	"github.com/AraceaeDai/e-agent/go/internal/models"
 	"github.com/AraceaeDai/e-agent/go/internal/review"
-	"github.com/AraceaeDai/e-agent/go/providers/openai"
+	"github.com/AraceaeDai/e-agent/go/providers/codex"
 	"github.com/AraceaeDai/e-agent/go/sdk"
-	sdkmodel "github.com/AraceaeDai/e-agent/go/sdk/model"
 	"github.com/AraceaeDai/e-agent/go/sdk/policy"
 	localws "github.com/AraceaeDai/e-agent/go/workspace/local"
 )
@@ -35,6 +35,8 @@ type Options struct {
 }
 
 type choice struct{ cmd, hint string }
+
+type loginResult struct{ err error }
 
 type tickMsg time.Time
 
@@ -209,6 +211,8 @@ func newModelWithOptions(a *sdk.Agent, local func(string) string, opts Options) 
 		{"/trust", "查看项目信任与 AI 审批状态"},
 		{"/trust on", "信任项目，AI 逐次审批，下次启动加载项目 MCP"},
 		{"/trust off", "撤销项目信任，恢复手动审批"},
+		{"/login", "登录 ChatGPT 订阅并切换模型"},
+		{"/login --device-auth", "使用设备码登录 ChatGPT"},
 		{"/model ", "切换模型"},
 		{"/skills", "选择技能"},
 		{"/skill ", "启用技能"},
@@ -266,21 +270,13 @@ func (m *model) SetPlanMode(plan bool) {
 }
 
 func (m *model) switchModel(name string) {
-	cfg := openai.ConfigFromEnv()
-	cfg.Model = name
-	if m.reasoningMode != "" {
-		cfg.Reasoning = m.reasoningMode
+	name, err := models.Select(m.agent, "", m.name, name, m.reasoningMode, m.useStream || m.agent.Stream != nil)
+	if err != nil {
+		m.add("错误", err.Error())
+		return
 	}
-	client := openai.NewClient(cfg)
-	m.agent.Model = client.Online
-	if m.useStream || m.agent.Stream != nil {
-		m.agent.Stream = client.Stream
-	}
-	if os.Getenv("EAGENT_WINDOW") == "" {
-		m.agent.Window = sdkmodel.DefaultWindow(name)
-		if m.window > 0 {
-			m.window = m.agent.Window
-		}
+	if m.window > 0 {
+		m.window = m.agent.Window
 	}
 	m.name = name
 	m.notice = "已切换模型: " + name
@@ -412,7 +408,7 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 	case "/exit":
 		return tea.Quit
 	case "/help":
-		m.add("操作", "/ 打开命令列表   @ 引用文件   Shift+Tab 切换只读规划   ↑↓ 选择/历史   Enter 确认\nAlt+Enter 换行   PgUp/PgDn 翻页   Ctrl+O 展开工具与思考   Ctrl+T 内联全屏记录\n/ui（或 /open-tui）打开界面与底栏设置   /model 选择模型   /skills 选择技能\n/inline 与 /fullscreen 切换视口   运行中 Enter 补充指令，Tab 排队，Esc 取消\n/trust 查看状态，/trust on 信任项目并启用 AI 逐次审批，/trust off 撤销\n审批时 y 允许一次，a 本会话允许（仅手动模式），n/Esc 拒绝，←→ 选择后 Enter 确认")
+		m.add("操作", "/ 打开命令列表   @ 引用文件   Shift+Tab 切换只读规划   ↑↓ 选择/历史   Enter 确认\nAlt+Enter 换行   PgUp/PgDn 翻页   Ctrl+O 展开工具与思考   Ctrl+T 内联全屏记录\n/ui（或 /open-tui）打开界面与底栏设置   /login 登录 ChatGPT 订阅   /model 选择模型   /skills 选择技能\n/inline 与 /fullscreen 切换视口   运行中 Enter 补充指令，Tab 排队，Esc 取消\n/trust 查看状态，/trust on 信任项目并启用 AI 逐次审批，/trust off 撤销\n审批时 y 允许一次，a 本会话允许（仅手动模式），n/Esc 拒绝，←→ 选择后 Enter 确认")
 		return m.flushInlineCmd()
 	case "/ui", "/open-tui":
 		openSettingsModal(m)
@@ -427,6 +423,17 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 		m.notice = "已切换至 Build 读写模式"
 		m.add("会话", m.notice)
 		return m.flushInlineCmd()
+	case "/login", "/login chatgpt", "/login --device-auth":
+		args := []string{"login"}
+		if s == "/login --device-auth" {
+			args = append(args, "--device-auth")
+		}
+		cmd, err := codex.Command(m.ctx, args...)
+		if err != nil {
+			m.add("错误", err.Error())
+			return m.flushInlineCmd()
+		}
+		return tea.ExecProcess(cmd, func(err error) tea.Msg { return loginResult{err} })
 	case "/model":
 		openModelPicker(m)
 		return nil
@@ -525,6 +532,13 @@ func (m *model) interrupt() {
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
+	case loginResult:
+		if v.err != nil {
+			m.add("错误", "ChatGPT 登录失败，未切换模型")
+		} else {
+			m.switchModel("chatgpt/auto")
+		}
+		return m, m.flushInlineCmd()
 	case tea.WindowSizeMsg:
 		m.resize(v.Width, v.Height)
 		return m, nil

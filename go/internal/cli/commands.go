@@ -6,10 +6,9 @@ import (
 	"strings"
 
 	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
+	"github.com/AraceaeDai/e-agent/go/internal/models"
 	"github.com/AraceaeDai/e-agent/go/internal/review"
-	"github.com/AraceaeDai/e-agent/go/providers/openai"
 	"github.com/AraceaeDai/e-agent/go/sdk"
-	"github.com/AraceaeDai/e-agent/go/sdk/model"
 	"github.com/AraceaeDai/e-agent/go/sdk/policy"
 	"github.com/AraceaeDai/e-agent/go/sdk/session"
 )
@@ -105,18 +104,15 @@ func localWithConfig(a *sdk.Agent, cfg *runtimeConfig, s string) string {
 			}
 			return "model: " + cur
 		}
-		ocfg := openai.ConfigFromEnv()
-		ocfg.Model = name
-		if cfg != nil && cfg.reasoning != "" {
-			ocfg.Reasoning = cfg.reasoning
+		var current, reasoning string
+		stream := a.Stream != nil
+		if cfg != nil {
+			current, reasoning = cfg.modelName, cfg.reasoning
+			stream = stream || cfg.useStream
 		}
-		client := openai.NewClient(ocfg)
-		a.Model = client.Online
-		if a.Stream != nil || (cfg != nil && cfg.useStream) {
-			a.Stream = client.Stream
-		}
-		if os.Getenv("EAGENT_WINDOW") == "" {
-			a.Window = model.DefaultWindow(name)
+		name, err := models.Select(a, "", current, name, reasoning, stream)
+		if err != nil {
+			return err.Error()
 		}
 		if cfg != nil {
 			cfg.modelName = name
