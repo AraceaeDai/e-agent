@@ -35,11 +35,15 @@ func (a *Agent) resetUsage() {
 
 func (a *Agent) addUsage(u model.Usage) {
 	a.usageMu.Lock()
-	a.usage.InputTokens += u.InputTokens
-	a.usage.OutputTokens += u.OutputTokens
-	a.usage.TotalTokens += u.TotalTokens
-	a.usage.CachedTokens += u.CachedTokens
-	a.usage.ReasoningTokens += u.ReasoningTokens
+	a.usage.Add(u)
+	if u.Model != "" {
+		if a.UsageByModel == nil {
+			a.UsageByModel = make(map[string]model.Usage)
+		}
+		total := a.UsageByModel[u.Model]
+		total.Add(u)
+		a.UsageByModel[u.Model] = total
+	}
 	a.usageMu.Unlock()
 }
 

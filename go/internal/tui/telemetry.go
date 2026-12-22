@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/AraceaeDai/e-agent/go/internal/output"
 	"github.com/AraceaeDai/e-agent/go/sdk"
 )
 
@@ -26,6 +27,8 @@ type liveTPS struct {
 }
 
 type sessionUsage struct {
+	HasReply           bool
+	Cost               sdk.Cost
 	Input              int
 	Output             int
 	Cached             int
@@ -36,6 +39,8 @@ type sessionUsage struct {
 }
 
 func (s *sessionUsage) Add(u sdk.Usage) {
+	s.HasReply = true
+	s.Cost.Add(u.Cost)
 	s.Input += u.InputTokens
 	s.Output += u.OutputTokens
 	s.Cached += u.CachedTokens
@@ -54,6 +59,7 @@ func (s *sessionUsage) Add(u sdk.Usage) {
 }
 
 type turnTelemetry struct {
+	Cost          sdk.Cost
 	TPS           float64
 	HasTPS        bool
 	TTFT          time.Duration
@@ -69,7 +75,8 @@ type turnTelemetry struct {
 }
 
 type telemetryTracker struct {
-	now func() time.Time
+	cost sdk.Cost
+	now  func() time.Time
 
 	active         bool
 	runStart       time.Time
@@ -224,6 +231,7 @@ func (t *telemetryTracker) OnUsage(u sdk.Usage) {
 	t.cachedTokens += u.CachedTokens
 	t.outputTokens += u.OutputTokens
 	t.totalTokens += u.TotalTokens
+	t.cost.Add(u.Cost)
 }
 
 func (t *telemetryTracker) windowTPS(now time.Time) (float64, bool) {
@@ -276,6 +284,7 @@ func (t *telemetryTracker) FinishRun() (turnTelemetry, bool) {
 		total = now.Sub(t.runStart)
 	}
 	res := turnTelemetry{
+		Cost:          t.cost,
 		TTFT:          t.ttft,
 		HasTTFT:       t.hasFirstToken,
 		TotalDuration: total,
@@ -291,7 +300,7 @@ func (t *telemetryTracker) FinishRun() (turnTelemetry, bool) {
 		res.TPS = math.Round((float64(res.OutputTokens)/res.Generation.Seconds())*10) / 10
 		res.HasTPS = true
 	}
-	hasData := res.HasTTFT || res.TotalTokens > 0 || res.OutputTokens > 0 || res.TotalDuration >= 100*time.Millisecond
+	hasData := res.HasTTFT || res.TotalTokens > 0 || res.InputTokens > 0 || res.OutputTokens > 0 || res.TotalDuration >= 100*time.Millisecond
 	t.Reset()
 	return res, hasData
 }
@@ -363,6 +372,9 @@ func formatTurnTelemetry(t turnTelemetry, cfg TelemetryConfig, glyphs iconGlyphs
 		parts = append(parts, mint.Render(fmt.Sprintf("%s %s", glyphs.done, formatDurationShort(t.TotalDuration))))
 	}
 	if cfg.Tokens && (t.InputTokens > 0 || t.OutputTokens > 0 || t.TotalTokens > 0) {
+		if label := output.CostLabel(t.Cost); label != "" {
+			parts = append(parts, gold.Render(label))
+		}
 		if t.InputTokens > 0 || t.OutputTokens > 0 {
 			parts = append(parts, accent.Render(fmt.Sprintf("%s %s", glyphs.input, formatInputBreakdown(t.InputTokens, t.CachedTokens))))
 			parts = append(parts, mint.Render(fmt.Sprintf("%s %s", glyphs.output, formatTokens(t.OutputTokens))))

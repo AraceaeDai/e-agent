@@ -7,6 +7,7 @@ import (
 
 	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
 	"github.com/AraceaeDai/e-agent/go/internal/models"
+	"github.com/AraceaeDai/e-agent/go/internal/output"
 	"github.com/AraceaeDai/e-agent/go/internal/review"
 	"github.com/AraceaeDai/e-agent/go/sdk"
 	"github.com/AraceaeDai/e-agent/go/sdk/policy"
@@ -42,6 +43,8 @@ func local(a *sdk.Agent, s string) string {
 
 func localWithConfig(a *sdk.Agent, cfg *runtimeConfig, s string) string {
 	switch {
+	case s == "/cost":
+		return output.CostReport(a.UsageByModel)
 	case s == "/trust" || strings.HasPrefix(s, "/trust "):
 		if cfg == nil || cfg.project == nil {
 			return "无法读取项目信任配置"

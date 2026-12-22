@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AraceaeDai/e-agent/go/internal/output"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -535,15 +536,30 @@ func (m *model) renderFooterRows(w int, inlineMode bool) (row1, row2 string, emb
 	}
 	modelBlock := strings.Join(modelParts, dim.Render(" · "))
 
-	// Build Row 2 right (token/cache/reasoning stats or interactive hint).
-	rightBlock := dim.Render(m.footerHint(inlineMode))
-	if seg.Tokens && (m.sessionUsage.Total > 0 || m.tokens > 0) {
-		var statParts []string
+	// Keep the session estimate visible even with token details disabled.
+	cost := output.FooterCost(m.sessionUsage.Cost)
+	if cost == "" {
+		switch {
+		case m.sessionUsage.Cost.Unpriced > 0:
+			cost = "费用未计价"
+		case m.sessionUsage.HasReply:
+			cost = "费用 —"
+		default:
+			cost = "$0.000"
+		}
+		if strings.HasPrefix(m.name, "chatgpt/") {
+			cost += " (订阅)"
+		}
+	}
+	rightBlock := gold.Render(cost)
+	showUsage := seg.Tokens && (m.sessionUsage.Total > 0 || m.sessionUsage.Input > 0 || m.sessionUsage.Output > 0 || m.tokens > 0)
+	if showUsage {
+		statParts := []string{rightBlock}
 		if m.sessionUsage.Input > 0 || m.sessionUsage.Output > 0 {
 			statParts = append(statParts, accent.Render(fmt.Sprintf("%s %s", glyphs.input, formatInputBreakdown(m.sessionUsage.Input, m.sessionUsage.Cached))))
 			statParts = append(statParts, mint.Render(fmt.Sprintf("%s %s", glyphs.output, formatTokens(m.sessionUsage.Output))))
 		} else {
-			statParts = append(statParts, accent.Render(fmt.Sprintf("%s%s %s", glyphs.input, glyphs.output, formatTokens(m.tokens))))
+			statParts = append(statParts, accent.Render(fmt.Sprintf("%s%s %s", glyphs.input, glyphs.output, formatTokens(max(m.sessionUsage.Total, m.tokens)))))
 		}
 		if m.sessionUsage.HasLatestCache {
 			cs := cacheHitStyle(m.sessionUsage.LatestCacheHitRate)
@@ -553,18 +569,16 @@ func (m *model) renderFooterRows(w int, inlineMode bool) (row1, row2 string, emb
 			statParts = append(statParts, muted.Render(fmt.Sprintf("%s %s", glyphs.thinking, formatTokens(m.reasoning))))
 		}
 		rightBlock = strings.Join(statParts, dim.Render(" | "))
+	} else if hint := m.footerHint(inlineMode); ansi.StringWidth(modelBlock)+ansi.StringWidth(rightBlock)+ansi.StringWidth(hint)+5 <= w {
+		rightBlock += dim.Render(" | " + hint)
 	}
 
 	if ansi.StringWidth(modelBlock)+ansi.StringWidth(rightBlock)+2 > w {
-		if seg.Tokens && (m.sessionUsage.Total > 0 || m.tokens > 0) {
-			availLeft := w - ansi.StringWidth(rightBlock) - 2
-			if availLeft >= 10 {
-				row2 = pair(ansi.Truncate(modelBlock, availLeft, "…"), rightBlock, w)
-			} else {
-				row2 = ansi.Truncate(rightBlock, w, "…")
-			}
+		availLeft := w - ansi.StringWidth(rightBlock) - 2
+		if availLeft >= 10 {
+			row2 = pair(ansi.Truncate(modelBlock, availLeft, "…"), rightBlock, w)
 		} else {
-			row2 = ansi.Truncate(modelBlock, w, "…")
+			row2 = ansi.Truncate(rightBlock, w, "…")
 		}
 	} else {
 		row2 = pair(modelBlock, rightBlock, w)

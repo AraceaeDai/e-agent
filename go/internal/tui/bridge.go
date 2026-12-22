@@ -272,6 +272,9 @@ func (m *model) dequeuePending(kind, text string) {
 }
 
 func (m *model) finish(f finished) {
+	if f.result.Text != "" || (f.compact && f.err == nil) {
+		m.sessionUsage.HasReply = true
+	}
 	summary, hasSummary := m.telemetry.FinishRun()
 	if hasSummary {
 		m.lastDoneDuration = summary.TotalDuration
@@ -373,6 +376,15 @@ func clipLiveOutput(s string) string {
 	return "…" + s[start:]
 }
 
+func (m *model) restoreUsage() {
+	m.sessionUsage = sessionUsage{HasReply: len(m.agent.History) > 0}
+	for _, u := range m.agent.UsageByModel {
+		m.sessionUsage.Add(u)
+	}
+	// A per-model aggregate is not the latest request's cache hit rate.
+	m.sessionUsage.HasLatestCache = false
+}
+
 func (m *model) restore() {
 	m.items = nil
 	m.offset = 0
@@ -386,7 +398,7 @@ func (m *model) restore() {
 	m.tokens = 0
 	m.cached = 0
 	m.reasoning = 0
-	m.sessionUsage = sessionUsage{}
+	m.restoreUsage()
 	m.lastDoneDuration = 0
 	m.telemetryNotice = ""
 	m.gitDirtyAfterTool = false

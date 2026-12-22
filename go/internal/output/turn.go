@@ -60,6 +60,10 @@ func (t *Turn) Event(e event.Event) {
 		t.text.Reset()
 	case event.UsageReported:
 		fmt.Fprintf(t.out, "tokens: input %d, output %d, total %d%s\n", e.Usage.InputTokens, e.Usage.OutputTokens, e.Usage.TotalTokens, formatUsageExtras(e.Usage))
+	case event.RunFinished:
+		if c := e.Usage.Cost; c.Priced > 0 && c.Priced+c.Unpriced > 1 {
+			fmt.Fprintln(t.out, "本轮预估费用", CostLabel(c))
+		}
 	}
 	Event(t.out, e)
 }
@@ -71,6 +75,9 @@ func formatUsageExtras(u model.Usage) string {
 	}
 	if u.ReasoningTokens > 0 {
 		parts = append(parts, fmt.Sprintf("reasoning %d", u.ReasoningTokens))
+	}
+	if label := CostLabel(u.Cost); label != "" {
+		parts = append(parts, "cost "+label)
 	}
 	if len(parts) == 0 {
 		return ""

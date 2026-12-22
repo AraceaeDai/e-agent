@@ -41,8 +41,10 @@ func (x *exchange) responseEvent(data []byte) error {
 				Content               []struct{ Type, Text, Refusal string }
 			}
 			Usage *struct {
-				model.Usage
-				Input struct {
+				InputTokens  int `json:"input_tokens"`
+				OutputTokens int `json:"output_tokens"`
+				TotalTokens  int `json:"total_tokens"`
+				Input        struct {
 					Cached int `json:"cached_tokens"`
 				} `json:"input_tokens_details"`
 				Output struct {
@@ -77,9 +79,8 @@ func (x *exchange) responseEvent(data []byte) error {
 		}
 		x.msg.Text = text.String()
 		if u := e.Response.Usage; u != nil {
-			u.CachedTokens = u.Input.Cached
-			u.ReasoningTokens = u.Output.Reasoning
-			x.msg.Usage = &u.Usage
+			x.msg.Usage = &model.Usage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
+				TotalTokens: u.TotalTokens, CachedTokens: u.Input.Cached, ReasoningTokens: u.Output.Reasoning}
 		}
 		x.done = true
 	case "response.failed", "response.incomplete", "error":

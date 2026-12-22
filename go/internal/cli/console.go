@@ -133,7 +133,7 @@ type outcome struct {
 func runCompact(a *sdk.Agent, out io.Writer) {
 	prevEvent := a.OnEvent
 	defer func() { a.OnEvent = prevEvent }()
-	a.OnEvent = func(e sdk.Event) { output.Event(out, e) }
+	a.OnEvent = output.NewTurn(out).Event
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	if err := a.Compact(ctx); err != nil {

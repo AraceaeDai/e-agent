@@ -27,6 +27,7 @@ type Model = model.Model
 type Stream = model.Stream
 type Delta = model.Delta
 type Usage = model.Usage
+type Cost = model.Cost
 type Message = model.Message
 type Request = model.Request
 type Tool = tool.Tool

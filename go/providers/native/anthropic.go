@@ -65,9 +65,10 @@ func (x *exchange) anthropicEvent(data []byte) error {
 		Index   int
 		Message struct {
 			Usage *struct {
-				model.Usage
-				Read  int `json:"cache_read_input_tokens"`
-				Write int `json:"cache_creation_input_tokens"`
+				InputTokens  int `json:"input_tokens"`
+				OutputTokens int `json:"output_tokens"`
+				Read         int `json:"cache_read_input_tokens"`
+				Write        int `json:"cache_creation_input_tokens"`
 			}
 		}
 		Block struct {
@@ -79,7 +80,9 @@ func (x *exchange) anthropicEvent(data []byte) error {
 			JSON                 string `json:"partial_json"`
 			Stop                 string `json:"stop_reason"`
 		}
-		Usage *model.Usage
+		Usage *struct {
+			OutputTokens int `json:"output_tokens"`
+		}
 	}
 	if json.Unmarshal(data, &e) != nil {
 		return invalid
@@ -90,9 +93,8 @@ func (x *exchange) anthropicEvent(data []byte) error {
 		if u == nil {
 			return nil
 		}
-		u.InputTokens += u.Read + u.Write
-		u.CachedTokens = u.Read
-		x.msg.Usage = &u.Usage
+		x.msg.Usage = &model.Usage{InputTokens: u.InputTokens + u.Read + u.Write,
+			CachedTokens: u.Read, OutputTokens: u.OutputTokens}
 	case "content_block_start":
 		if x.block != -1 {
 			return invalid
