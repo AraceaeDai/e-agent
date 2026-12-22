@@ -51,7 +51,7 @@ func TestDynamicToolHandOff(t *testing.T) {
 	}
 	q.Messages = append(q.Messages, m, model.Message{Role: "tool", ID: "c", Text: "denied"})
 	sent.Reset()
-	input = initReply + threadReply + `{"id":4,"result":{}}
+	input = initReply + strings.Replace(threadReply, `"modelProvider"`, `"model":"gpt-5.4","modelProvider"`, 1) + `{"id":4,"result":{}}
 {"id":5,"result":{"turn":{"id":"r"}}}
 {"method":"item/agentMessage/delta","params":{"threadId":"t","turnId":"r","delta":"ok"}}
 {"method":"item/completed","params":{"threadId":"t","turnId":"r","item":{"type":"agentMessage","text":"ok"}}}
@@ -60,7 +60,7 @@ func TestDynamicToolHandOff(t *testing.T) {
 `
 	var text string
 	m, err = client.run(newRPC(strings.NewReader(input), &sent), q, func(d model.Delta) { text += d.Text })
-	if err != nil || text != "ok" || m.Text != "ok" || m.Usage == nil || m.Usage.InputTokens != 50 || !strings.Contains(sent.String(), `"output":"denied"`) || !strings.Contains(sent.String(), "thread/inject_items") {
+	if err != nil || text != "ok" || m.Text != "ok" || m.Usage == nil || m.Usage.Model != "chatgpt/gpt-5.4" || m.Usage.InputTokens != 50 || !strings.Contains(sent.String(), `"output":"denied"`) || !strings.Contains(sent.String(), "thread/inject_items") {
 		t.Fatalf("%+v %v %s", m, err, sent.String())
 	}
 }

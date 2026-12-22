@@ -113,7 +113,11 @@ func Select(a *sdk.Agent, flag, current, name, reasoning string, stream bool) (s
 		c.Model = name
 		online, streaming = c.Online, c.Stream
 	}
-	a.Model = online
+	ps, err := parsePrices(env("EAGENT_PRICING", ""))
+	if err != nil {
+		return "", err
+	}
+	a.Model, streaming = ps.wrap(p+"/"+name, online, streaming)
 	a.Stream = nil
 	if stream {
 		a.Stream = streaming

@@ -33,6 +33,7 @@ func Redact(e Event, secrets ...string) Event {
 	e.CallID = replacer.Replace(e.CallID)
 	e.ParentCallID = replacer.Replace(e.ParentCallID)
 	e.InputKind = replacer.Replace(e.InputKind)
+	e.Usage.Model = replacer.Replace(e.Usage.Model)
 	e.Delta.Text = replacer.Replace(e.Delta.Text)
 	e.Delta.Reasoning = replacer.Replace(e.Delta.Reasoning)
 	e.Delta.Arguments = replacer.Replace(e.Delta.Arguments)

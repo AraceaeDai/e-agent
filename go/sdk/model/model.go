@@ -49,11 +49,43 @@ var ErrWindow = errors.New("context limit reached; reduce input")
 
 // Usage contains counts reported by the provider. A nil *Usage means unknown.
 type Usage struct {
-	InputTokens     int `json:"input_tokens"`
-	OutputTokens    int `json:"output_tokens"`
-	TotalTokens     int `json:"total_tokens"`
-	CachedTokens    int `json:"cached_tokens,omitempty"`
-	ReasoningTokens int `json:"reasoning_tokens,omitempty"`
+	// Model is the provider-qualified name for a single request. Cost is
+	// optional local accounting and is never included in a wire request.
+	Model           string `json:"model,omitempty"`
+	Cost            Cost   `json:"cost,omitzero"`
+	InputTokens     int    `json:"input_tokens"`
+	OutputTokens    int    `json:"output_tokens"`
+	TotalTokens     int    `json:"total_tokens"`
+	CachedTokens    int    `json:"cached_tokens,omitempty"`
+	ReasoningTokens int    `json:"reasoning_tokens,omitempty"`
+}
+
+// Cost tracks estimates separately from requests with no usable price.
+// A zero USD estimate is meaningful only when Priced is positive.
+type Cost struct {
+	USD    float64 `json:"estimated_usd,omitempty"`
+	Priced int     `json:"priced_requests,omitempty"`
+	// Subscription counts priced requests valued at API rates for comparison.
+	Subscription int `json:"subscription_requests,omitempty"`
+	Unpriced     int `json:"unpriced_requests,omitempty"`
+}
+
+func (c *Cost) Add(v Cost) {
+	c.USD += v.USD
+	c.Priced += v.Priced
+	c.Subscription += v.Subscription
+	c.Unpriced += v.Unpriced
+}
+
+// Add accumulates counts and estimates. Totals can span multiple models.
+func (u *Usage) Add(v Usage) {
+	u.Model = ""
+	u.InputTokens += v.InputTokens
+	u.OutputTokens += v.OutputTokens
+	u.TotalTokens += v.TotalTokens
+	u.CachedTokens += v.CachedTokens
+	u.ReasoningTokens += v.ReasoningTokens
+	u.Cost.Add(v.Cost)
 }
 
 // Delta is provisional. Append tool fields independently for each Index.

@@ -24,8 +24,9 @@ type Session struct {
 	LastCommand                string
 	Cut                        int
 	Summary                    string
-	Folded                     map[string]string `json:",omitempty"`
-	Metadata                   map[string]string `json:",omitempty"`
+	Folded                     map[string]string      `json:",omitempty"`
+	Metadata                   map[string]string      `json:",omitempty"`
+	UsageByModel               map[string]model.Usage `json:",omitempty"`
 	Pending                    *skill.Skill
 	Used                       []skill.Skill
 	Sources                    []string

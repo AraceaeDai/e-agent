@@ -44,6 +44,7 @@ func (c Client) run(r *rpc, q model.Request, emit func(model.Delta)) (model.Mess
 		start["model"] = c.Model
 	}
 	var thread struct {
+		Model                string
 		IsolatedDynamicTools bool
 		ModelProvider        string
 		Thread               struct {
@@ -77,7 +78,11 @@ func (c Client) run(r *rpc, q model.Request, emit func(model.Delta)) (model.Mess
 	if err := r.call("turn/start", turn, &started); err != nil {
 		return empty, err
 	}
-	return r.readTurn(id, started.Turn.ID, allowed, emit)
+	m, err := r.readTurn(id, started.Turn.ID, allowed, emit)
+	if m.Usage != nil && (c.Model == "" || c.Model == "auto") && thread.Model != "" && len(thread.Model) <= 200 && !strings.ContainsFunc(thread.Model, func(r rune) bool { return r < '!' || r > '~' }) {
+		m.Usage.Model = "chatgpt/" + thread.Model
+	}
+	return m, err
 }
 
 type notification struct {

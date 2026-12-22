@@ -74,6 +74,22 @@ eagent --model gemini/gemini-3.5-flash -p "解释项目结构"
 
 可用 `EAGENT_PROVIDER` 指定默认服务，也可直接在 `--model` 或 `/model` 中写 `服务/模型`。会话内无前缀的模型名沿用当前服务，`/model openai/deepseek-chat` 切回原兼容接口。切换时保留会话，新服务将收到当前上下文，包括历史工具结果。若不希望传递旧内容，请先执行 `/new`。
 
+### 模型费用统计
+
+输入 `/cost` 查看本会话的预估美元费用、各模型请求次数、输入、缓存命中、输出和推理 token。默认底栏常驻显示累计费用，从 `$0.000` 开始，低于 `$0.001` 的非零金额显示为 `<$0.001`。关闭 Token 明细后仍显示费用。服务未报告用量且尚无估算时显示 `费用 —`。逐行模式和单次运行在 token 行显示每次请求的估算。切换模型后分别累计，`/resume` 恢复已保存的金额，`/new` 清零。旧会话缺少计价记录的部分不补算。
+
+统计只包含服务已上报的用量，包括摘要、AI 审批和子任务。普通输入按输入总数扣除缓存命中后计价，缓存命中按缓存价计费，推理已包含在输出中。ChatGPT 订阅能匹配公开模型价格时按 API 单价折算，金额标注“订阅折算”，仅供比较，无需额外支付这笔 API 费用。缺少单价或仅返回总 token 数时，`/cost` 标记未计价。合计带有“部分”时，表示还有请求未计价。
+
+内置[部分模型的文本单价](internal/models/pricing.go)，参考 [OpenAI](https://developers.openai.com/api/docs/models/gpt-5.4)、[Anthropic](https://platform.claude.com/docs/en/about-claude/pricing)、[Google](https://cloud.google.com/model-garden/pricing) 和 [DeepSeek](https://api-docs.deepseek.com/quick_start/pricing/) 的公开价格。DeepSeek 按请求完成时的 UTC 工作日峰谷时段估算，未处理节假日。长上下文阶梯、缓存写入附加费、图片差价、免费额度及折扣可能影响实际账单。
+
+使用代理、自定义模型或其他价格时，在启动前设置 `EAGENT_PRICING`。键使用 `/cost` 显示的完整服务和模型名。以下示例的单价单位为美元每百万 token，省略 `cached` 时沿用 `input`。
+
+```powershell
+$env:EAGENT_PRICING = '{"openai/demo":{"input":1,"cached":0.25,"output":2}}'
+```
+
+`--json` 的 `usage_reported` 事件包含 `Usage.model` 和 `Usage.cost`，`run_finished` 的 `Usage.cost` 是本轮合计。费用字段包括 `estimated_usd`、`priced_requests`、其中按订阅折算的 `subscription_requests` 和 `unpriced_requests`，零值省略。
+
 ### 命令行参数
 
 | 参数 | 说明 |

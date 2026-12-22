@@ -206,6 +206,7 @@ func newModelWithOptions(a *sdk.Agent, local func(string) string, opts Options) 
 	m.commands = []choice{
 		{"/new", "新建会话"},
 		{"/sessions", "切换会话"},
+		{"/cost", "查看会话费用和各模型用量"},
 		{"/plan", "只读规划模式"},
 		{"/build", "读写构建模式"},
 		{"/trust", "查看项目信任与 AI 审批状态"},
@@ -240,6 +241,7 @@ func newModelWithOptions(a *sdk.Agent, local func(string) string, opts Options) 
 		}
 		m.commands = append(m.commands, choice{tmpl.Name, tmpl.Description})
 	}
+	m.restoreUsage()
 	m.resize(80, 24)
 	return m
 }
@@ -408,7 +410,7 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 	case "/exit":
 		return tea.Quit
 	case "/help":
-		m.add("操作", "/ 打开命令列表   @ 引用文件   Shift+Tab 切换只读规划   ↑↓ 选择/历史   Enter 确认\nAlt+Enter 换行   PgUp/PgDn 翻页   Ctrl+O 展开工具与思考   Ctrl+T 内联全屏记录\n/ui（或 /open-tui）打开界面与底栏设置   /login 登录 ChatGPT 订阅   /model 选择模型   /skills 选择技能\n/inline 与 /fullscreen 切换视口   运行中 Enter 补充指令，Tab 排队，Esc 取消\n/trust 查看状态，/trust on 信任项目并启用 AI 逐次审批，/trust off 撤销\n审批时 y 允许一次，a 本会话允许（仅手动模式），n/Esc 拒绝，←→ 选择后 Enter 确认")
+		m.add("操作", "/ 打开命令列表   @ 引用文件   Shift+Tab 切换只读规划   ↑↓ 选择/历史   Enter 确认\nAlt+Enter 换行   PgUp/PgDn 翻页   Ctrl+O 展开工具与思考   Ctrl+T 内联全屏记录\n/ui（或 /open-tui）打开界面与底栏设置   /login 登录 ChatGPT 订阅   /model 选择模型   /cost 查看费用   /skills 选择技能\n/inline 与 /fullscreen 切换视口   运行中 Enter 补充指令，Tab 排队，Esc 取消\n/trust 查看状态，/trust on 信任项目并启用 AI 逐次审批，/trust off 撤销\n审批时 y 允许一次，a 本会话允许（仅手动模式），n/Esc 拒绝，←→ 选择后 Enter 确认")
 		return m.flushInlineCmd()
 	case "/ui", "/open-tui":
 		openSettingsModal(m)
