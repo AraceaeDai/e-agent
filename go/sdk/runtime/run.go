@@ -32,7 +32,13 @@ type Result struct {
 // Run executes one turn and queued inputs. A non-nil error can
 // accompany a usable reply, for example when the final snapshot cannot be saved.
 func (a *Agent) Run(ctx context.Context, input string) (Result, error) {
-	return a.executeRun(ctx, input, false)
+	return a.RunWithParts(ctx, input)
+}
+
+// RunWithParts sends text followed by ordered content blocks. Inline images
+// use Type "image", a MediaType and base64 Data. Parts persist in the session.
+func (a *Agent) RunWithParts(ctx context.Context, input string, parts ...model.ContentPart) (Result, error) {
+	return a.executeRun(ctx, input, false, parts...)
 }
 
 // Continue resumes execution from a yielded tool batch or paused checkpoint
@@ -54,7 +60,7 @@ func (a *Agent) Continue(ctx context.Context) (Result, error) {
 	return a.executeRun(ctx, "", true)
 }
 
-func (a *Agent) executeRun(ctx context.Context, input string, resumePending bool) (Result, error) {
+func (a *Agent) executeRun(ctx context.Context, input string, resumePending bool, parts ...model.ContentPart) (Result, error) {
 	ctx, err := a.control.begin(ctx)
 	if err != nil {
 		return Result{Status: event.Failed}, err
@@ -82,7 +88,7 @@ func (a *Agent) executeRun(ctx context.Context, input string, resumePending bool
 	}
 	defer func() { a.loopGuard = nil }()
 	a.emit(event.Event{Kind: event.RunStarted})
-	text, err := a.loop(ctx, input, resumePending)
+	text, err := a.loop(ctx, input, resumePending, parts)
 	a.control.closeInput()
 	if err == nil {
 		err = ctx.Err()

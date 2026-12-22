@@ -27,6 +27,17 @@ type ContentPart struct {
 	Cache     bool   `json:"cache,omitempty"`
 }
 
+// ImageURL returns a remote URL or a data URL for an inline image.
+func (p ContentPart) ImageURL() string {
+	if p.URL != "" || p.Data == "" {
+		return p.URL
+	}
+	if p.MediaType == "" {
+		p.MediaType = "image/png"
+	}
+	return "data:" + p.MediaType + ";base64," + p.Data
+}
+
 type Message struct {
 	Usage              *Usage        `json:"usage,omitempty"`
 	ID                 string        `json:"tool_call_id,omitempty"`

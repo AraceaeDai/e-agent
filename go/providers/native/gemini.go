@@ -29,6 +29,18 @@ func (c Client) gemini(q model.Request) object {
 			if m.Text != "" {
 				parts = append(parts, object{"text": m.Text})
 			}
+			for _, p := range m.Parts {
+				switch p.Type {
+				case "", "text":
+					parts = append(parts, object{"text": p.Text})
+				case "image", "image_url":
+					if p.URL != "" {
+						parts = append(parts, object{"fileData": object{"mimeType": p.MediaType, "fileUri": p.URL}})
+					} else {
+						parts = append(parts, object{"inlineData": object{"mimeType": p.MediaType, "data": p.Data}})
+					}
+				}
+			}
 			for i, call := range m.Calls {
 				names[call.ID] = call.Fn.Name
 				part := object{"functionCall": object{"name": call.Fn.Name, "args": json.RawMessage(call.Fn.Arguments)}}

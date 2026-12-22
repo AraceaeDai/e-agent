@@ -442,24 +442,8 @@ func encodeMultimodalMessages(msgs []model.Message) (json.RawMessage, error) {
 				switch p.Type {
 				case "", "text":
 					parts = append(parts, map[string]any{"type": "text", "text": p.Text})
-				case "image_url":
-					parts = append(parts, map[string]any{
-						"type":      "image_url",
-						"image_url": map[string]any{"url": p.URL},
-					})
-				case "image":
-					media := p.MediaType
-					if media == "" {
-						media = "image/png"
-					}
-					url := p.URL
-					if url == "" && p.Data != "" {
-						url = "data:" + media + ";base64," + p.Data
-					}
-					parts = append(parts, map[string]any{
-						"type":      "image_url",
-						"image_url": map[string]any{"url": url},
-					})
+				case "image", "image_url":
+					parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]any{"url": p.ImageURL()}})
 				default:
 					parts = append(parts, map[string]any{"type": p.Type, "text": p.Text})
 				}

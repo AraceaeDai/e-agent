@@ -24,6 +24,18 @@ func (c Client) anthropic(q model.Request) object {
 			if m.Text != "" {
 				parts = append(parts, object{"type": "text", "text": m.Text})
 			}
+			for _, p := range m.Parts {
+				switch p.Type {
+				case "", "text":
+					parts = append(parts, object{"type": "text", "text": p.Text})
+				case "image", "image_url":
+					source := object{"type": "base64", "media_type": p.MediaType, "data": p.Data}
+					if p.URL != "" {
+						source = object{"type": "url", "url": p.URL}
+					}
+					parts = append(parts, object{"type": "image", "source": source})
+				}
+			}
 			for _, call := range m.Calls {
 				parts = append(parts, object{"type": "tool_use", "id": call.ID, "name": call.Fn.Name, "input": json.RawMessage(call.Fn.Arguments)})
 			}
