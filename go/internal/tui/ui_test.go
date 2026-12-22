@@ -211,7 +211,7 @@ func TestToolArgsAndLiveToolOutput(t *testing.T) {
 	}
 
 	plainCollapsed := ansi.Strip(m.View().Content)
-	for _, want := range []string{`read_file go/main.go`, `search "foo"`, `run_command go test ./...`, "live-tail-line"} {
+	for _, want := range []string{`Read(go/main.go)`, `Search("foo")`, "Run(go test ./...)", "live-tail-line"} {
 		if !strings.Contains(plainCollapsed, want) {
 			t.Fatalf("collapsed view missing %q:\n%s", want, plainCollapsed)
 		}
@@ -226,7 +226,7 @@ func TestToolArgsAndLiveToolOutput(t *testing.T) {
 		t.Fatal("expected ctrl+o to toggle expanded")
 	}
 	plainExpanded := ansi.Strip(m.View().Content)
-	for _, want := range []string{`read_file go/main.go`, `run_command go test ./...`, "=== RUN Test1", "live-tail-line"} {
+	for _, want := range []string{`Read(go/main.go)`, "Run(go test ./...)", "=== RUN Test1", "live-tail-line"} {
 		if !strings.Contains(plainExpanded, want) {
 			t.Fatalf("expanded view missing %q:\n%s", want, plainExpanded)
 		}
@@ -238,7 +238,7 @@ func TestToolArgsAndLiveToolOutput(t *testing.T) {
 	m.receive(sdk.Event{Kind: sdk.ToolRequested, CallID: "c4", Tool: "run_command", Arguments: `{"argv":["go","vet","./..."]}`})
 	m.receive(sdk.Event{Kind: sdk.ToolResult, CallID: "c4", Tool: "run_command", Text: `{"exit":1,"stdout":"","stderr":"vet fail"}`})
 	plainDone := ansi.Strip(m.View().Content)
-	for _, want := range []string{"✓ run_command go test ./...", "退出码 0", "× run_command go vet ./...", "退出码 1"} {
+	for _, want := range []string{"● Run(go test ./...)", "Done · 1 line", "● Run(go vet ./...)", "Exit 1"} {
 		if !strings.Contains(plainDone, want) {
 			t.Fatalf("completed tool view missing %q:\n%s", want, plainDone)
 		}
@@ -405,7 +405,7 @@ func TestSlashCommandsSessionsRestoreAndCompact(t *testing.T) {
 		t.Fatalf("expected resumed session %s, got %s", sNew.ID, a.ID)
 	}
 	restoredView := ansi.Strip(m.View().Content)
-	if !strings.Contains(restoredView, "read_file a.go") || !strings.Contains(restoredView, "fix bug") {
+	if !strings.Contains(restoredView, "Read(a.go)") || !strings.Contains(restoredView, "fix bug") {
 		t.Fatalf("restored transcript missing expected items:\n%s", restoredView)
 	}
 
@@ -815,7 +815,7 @@ func TestCachedAndReasoningFooterAndNarrowLayout(t *testing.T) {
 	}})
 
 	plain := ansi.Strip(m.View().Content)
-	for _, want := range []string{"[Plan 只读]", "本轮 300 tokens (缓存 150) (思考 60)", "上下文约 10%"} {
+	for _, want := range []string{"[Plan 只读]", "↑ 200 (U 50 + R 150) | ↓ 100 | 💾 75.0% | 💡 60", "10.0% · 13k/128k"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("footer missing %q:\n%s", want, plain)
 		}

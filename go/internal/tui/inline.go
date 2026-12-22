@@ -63,7 +63,7 @@ func (m *model) takeInlineFlushLines(w int) []string {
 	if end <= m.flushedCount {
 		return nil
 	}
-	raw := renderTranscriptSlice(m.items[m.flushedCount:end], w, m.expanded)
+	raw := renderTranscriptSlice(m.items[m.flushedCount:end], w, m.currentRenderOptions())
 	m.flushedCount = end
 	if len(raw) == 0 {
 		return nil
@@ -106,9 +106,9 @@ func (m *model) viewInline() tea.View {
 	opts := m.options()
 	var upper []string
 	if m.flushedCount < len(m.items) && m.ask == nil {
-		upper = append(upper, renderTranscriptSlice(m.items[m.flushedCount:], w, m.expanded)...)
-	} else if len(m.items) == 0 && modal == nil && len(opts) == 0 && m.sessions == nil {
-		upper = append(upper, m.renderWelcomeCard(w, m.height, true)...)
+		upper = append(upper, renderTranscriptSlice(m.items[m.flushedCount:], w, m.currentRenderOptions())...)
+	} else if len(m.items) == 0 && modal == nil && len(opts) == 0 && m.sessions == nil && m.uiCfg.Header {
+		upper = append(upper, m.renderHeaderBox(w, m.height, true)...)
 	}
 
 	var overlayPanel []string

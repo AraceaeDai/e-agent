@@ -22,14 +22,14 @@ func TestReasoningStreamingCollapseExpandAndRestore(t *testing.T) {
 
 	m.receive(sdk.Event{Kind: sdk.ModelDelta, Delta: sdk.Delta{Reasoning: "step one\nstep two"}})
 	liveView := ansi.Strip(m.View().Content)
-	if !strings.Contains(liveView, "⋯ 思考中") || !strings.Contains(liveView, "step two") {
+	if !strings.Contains(liveView, "思考中") || !strings.Contains(liveView, "step two") {
 		t.Fatalf("expected live reasoning view, got:\n%s", liveView)
 	}
 
 	// Text delta finalizes reasoning into a compact collapsed cell.
 	m.receive(sdk.Event{Kind: sdk.ModelDelta, Delta: sdk.Delta{Text: "final answer"}})
 	collapsedView := ansi.Strip(m.View().Content)
-	if !strings.Contains(collapsedView, "◇ 已思考") || !strings.Contains(collapsedView, "step one") || !strings.Contains(collapsedView, "共 2 行") {
+	if !strings.Contains(collapsedView, "已思考") || !strings.Contains(collapsedView, "step one") || !strings.Contains(collapsedView, "共 2 行") {
 		t.Fatalf("expected compact collapsed reasoning summary, got:\n%s", collapsedView)
 	}
 	if strings.Contains(collapsedView, "step two") {
@@ -51,7 +51,7 @@ func TestReasoningStreamingCollapseExpandAndRestore(t *testing.T) {
 	m.expanded = false
 	m.restore()
 	restored := ansi.Strip(m.View().Content)
-	if !strings.Contains(restored, "◇ 已思考") || !strings.Contains(restored, "saved thought") || !strings.Contains(restored, "because") {
+	if !strings.Contains(restored, "已思考") || !strings.Contains(restored, "saved thought") || !strings.Contains(restored, "because") {
 		t.Fatalf("expected restored reasoning and text, got:\n%s", restored)
 	}
 }
@@ -72,11 +72,11 @@ func TestNewlineGatedMarkdownStreaming(t *testing.T) {
 		t.Fatalf("expected 0 committed bytes before first newline, got %+v", m.items[m.live].cache)
 	}
 
-	// Commit heading, list with inline bold/code, blockquote, and fenced code via newlines.
+	// Commit heading, list with inline bold/code, blockquote, and rounded fenced code via newlines.
 	m.receive(sdk.Event{Kind: sdk.ModelDelta, Delta: sdk.Delta{Text: " heading\n- item **bold** and `code`\n> quote line\n```go\nfmt.Println()\n```\n"}})
 	v2 := m.View().Content
 	plain2 := ansi.Strip(v2)
-	for _, want := range []string{"unclosed heading", "• item bold and code", "▎ quote line", "─ go", "│ fmt.Println()"} {
+	for _, want := range []string{"unclosed heading", "• item bold and code", "▎ quote line", "╭─ go", "│ fmt.Println()", "╰─"} {
 		if !strings.Contains(plain2, want) {
 			t.Fatalf("missing rendered markdown %q in:\n%s", want, plain2)
 		}
@@ -106,7 +106,7 @@ func TestColoredDiffAndSummary(t *testing.T) {
 	m.receive(sdk.Event{Kind: sdk.ToolResult, CallID: "e1", Tool: "edit_file", Text: diffBody})
 
 	collapsed := ansi.Strip(m.View().Content)
-	if !strings.Contains(collapsed, "✓ edit_file foo.go") || !strings.Contains(collapsed, "+2 -1") {
+	if !strings.Contains(collapsed, "● Edit(foo.go)") || !strings.Contains(collapsed, "+2 -1") {
 		t.Fatalf("expected +/- diff summary in collapsed view, got:\n%s", collapsed)
 	}
 
@@ -149,10 +149,10 @@ func TestReadOnlyGroupingAndSubagentNesting(t *testing.T) {
 	if !strings.Contains(collapsed, "已探索 3 项") {
 		t.Fatalf("expected 3 consecutive read-only tools to group, got:\n%s", collapsed)
 	}
-	if !strings.Contains(collapsed, "× read_file missing.go") {
+	if !strings.Contains(collapsed, "● Read(missing.go)") || !strings.Contains(collapsed, "not found") {
 		t.Fatalf("expected failed read-only tool outside group, got:\n%s", collapsed)
 	}
-	if !strings.Contains(collapsed, "└ ✓ run_command go version") {
+	if !strings.Contains(collapsed, "└ ● Run(go version)") {
 		t.Fatalf("expected indented subagent tree prefix, got:\n%s", collapsed)
 	}
 
@@ -162,7 +162,7 @@ func TestReadOnlyGroupingAndSubagentNesting(t *testing.T) {
 	if strings.Contains(expanded, "已探索 3 项") {
 		t.Fatalf("expected grouped header to expand on Ctrl+O:\n%s", expanded)
 	}
-	for _, want := range []string{"read_file a.go", `search "main"`, "list_files go"} {
+	for _, want := range []string{"Read(a.go)", `Search("main")`, "List(go)"} {
 		if !strings.Contains(expanded, want) {
 			t.Fatalf("expanded view missing individual tool %q:\n%s", want, expanded)
 		}
@@ -483,8 +483,8 @@ func TestComposerRealCursorPosition(t *testing.T) {
 		if vEmpty.Cursor == nil {
 			t.Fatalf("inline=%v: expected non-nil real cursor when focused", inline)
 		}
-		if vEmpty.Cursor.X != 5 {
-			t.Fatalf("inline=%v: empty cursor X=%d, want 5 (2 margin + 3 ' › ')", inline, vEmpty.Cursor.X)
+		if vEmpty.Cursor.X != 6 {
+			t.Fatalf("inline=%v: empty cursor X=%d, want 6 (2 margin + 2 '│ ' + 2 '› ')", inline, vEmpty.Cursor.X)
 		}
 
 		m.editor.SetValue("你好")
@@ -494,8 +494,8 @@ func TestComposerRealCursorPosition(t *testing.T) {
 		if vCJK.Cursor == nil {
 			t.Fatalf("inline=%v: expected non-nil cursor after CJK input", inline)
 		}
-		if vCJK.Cursor.X != 9 {
-			t.Fatalf("inline=%v: CJK cursor X=%d, want 9 (5 + 4 cols for '你好')", inline, vCJK.Cursor.X)
+		if vCJK.Cursor.X != 10 {
+			t.Fatalf("inline=%v: CJK cursor X=%d, want 10 (6 + 4 cols for '你好')", inline, vCJK.Cursor.X)
 		}
 
 		m.ask = &approval{

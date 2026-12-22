@@ -82,6 +82,10 @@ func (m *model) startTurn(input string, autoReview bool) tea.Cmd {
 	m.tokens = 0
 	m.cached = 0
 	m.reasoning = 0
+	m.telemetryNotice = ""
+	m.lastDoneDuration = 0
+	m.gitDirtyAfterTool = false
+	m.telemetry.StartRun(time.Now())
 	m.pendingQueue = nil
 	compact := input == "/compact"
 	if compact {
@@ -150,6 +154,7 @@ func (m *model) startTurn(input string, autoReview bool) tea.Cmd {
 func (m *model) receive(e sdk.Event) {
 	switch e.Kind {
 	case sdk.ModelDelta:
+		m.telemetry.OnDelta(e.Delta)
 		if e.Delta.Reasoning != "" {
 			if m.liveReasoning < 0 || m.items[m.liveReasoning].parentID != e.ParentCallID {
 				if m.liveReasoning >= 0 && m.liveReasoning < len(m.items) {
@@ -181,16 +186,20 @@ func (m *model) receive(e sdk.Event) {
 		m.tokens += e.Usage.TotalTokens
 		m.cached += e.Usage.CachedTokens
 		m.reasoning += e.Usage.ReasoningTokens
+		m.sessionUsage.Add(e.Usage)
+		m.telemetry.OnUsage(e.Usage)
 	case sdk.ToolRequested:
 		m.closeLiveCells()
+		m.telemetry.OnToolStart()
 		m.items = append(m.items, item{
-			kind:     cellTool,
-			label:    "工具",
-			body:     e.Tool,
-			id:       e.CallID,
-			parentID: e.ParentCallID,
-			args:     output.FormatToolArgs(e.Tool, e.Arguments),
-			done:     false,
+			kind:      cellTool,
+			label:     "工具",
+			body:      e.Tool,
+			id:        e.CallID,
+			parentID:  e.ParentCallID,
+			args:      output.FormatToolArgs(e.Tool, e.Arguments),
+			startedAt: time.Now(),
+			done:      false,
 		})
 		m.statusStage = "执行 " + single(e.Tool)
 	case sdk.ToolOutput:
@@ -205,9 +214,16 @@ func (m *model) receive(e sdk.Event) {
 		}
 	case sdk.ToolResult:
 		m.statusStage = "等待模型"
+		m.telemetry.OnToolEnd()
+		if !isReadOnlyTool(e.Tool) || e.Tool == "run_command" {
+			m.gitDirtyAfterTool = true
+		}
 		for i := len(m.items) - 1; i >= 0; i-- {
 			if m.items[i].id == e.CallID && e.CallID != "" {
 				m.items[i].detail = e.Text
+				if !m.items[i].startedAt.IsZero() {
+					m.items[i].duration = time.Since(m.items[i].startedAt)
+				}
 				m.items[i].done = true
 				return
 			}
@@ -246,6 +262,13 @@ func (m *model) dequeuePending(kind, text string) {
 }
 
 func (m *model) finish(f finished) {
+	summary, hasSummary := m.telemetry.FinishRun()
+	if hasSummary {
+		m.lastDoneDuration = summary.TotalDuration
+		if m.uiCfg.Telemetry.Enabled && !f.compact {
+			m.telemetryNotice = formatTurnTelemetry(summary, m.uiCfg.Telemetry, resolveGlyphs(m.uiCfg.IconMode))
+		}
+	}
 	m.busy = false
 	m.ask = nil
 	m.notice = ""
@@ -348,6 +371,11 @@ func (m *model) restore() {
 	m.tokens = 0
 	m.cached = 0
 	m.reasoning = 0
+	m.sessionUsage = sessionUsage{}
+	m.lastDoneDuration = 0
+	m.telemetryNotice = ""
+	m.gitDirtyAfterTool = false
+	m.telemetry.Reset()
 	for _, v := range m.agent.History {
 		switch v.Role {
 		case "user":
