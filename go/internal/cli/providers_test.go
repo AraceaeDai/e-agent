@@ -10,6 +10,7 @@ import (
 )
 
 func TestProviderSelection(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	setTestConfigDir(t)
 	t.Setenv("EAGENT_PROVIDER", "chatgpt")
 	t.Setenv("CHATGPT_MODEL", "")

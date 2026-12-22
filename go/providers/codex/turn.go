@@ -35,30 +35,11 @@ func (c Client) run(r *rpc, q model.Request, emit func(model.Delta)) (model.Mess
 		allowed[name] = true
 		tools = append(tools, model.Args{"type": "function", "name": name, "description": f["description"], "inputSchema": f["parameters"]})
 	}
-	start := model.Args{
-		"modelProvider": "openai", "ephemeral": true, "isolatedDynamicTools": true, "environments": []string{},
-		"baseInstructions": system, "developerInstructions": "Use only the supplied tools. The host handles all approvals and execution.",
-		"dynamicTools": tools,
-	}
-	if c.Model != "" && c.Model != "auto" {
-		start["model"] = c.Model
-	}
-	var thread struct {
-		Model                string
-		IsolatedDynamicTools bool
-		ModelProvider        string
-		Thread               struct {
-			ID        string
-			Ephemeral bool
-		}
-	}
-	if err := r.call("thread/start", start, &thread); err != nil {
+	thread, err := c.startThread(r, system, tools)
+	if err != nil {
 		return empty, err
 	}
 	id := thread.Thread.ID
-	if !thread.IsolatedDynamicTools || !thread.Thread.Ephemeral || id == "" || thread.ModelProvider != "openai" {
-		return empty, errors.New("Codex 未确认临时会话和工具隔离，已停止。请更新 Codex CLI")
-	}
 	if len(history) > 0 {
 		var ack struct{}
 		if err := r.call("thread/inject_items", model.Args{"threadId": id, "items": history}, &ack); err != nil {
@@ -79,11 +60,11 @@ func (c Client) run(r *rpc, q model.Request, emit func(model.Delta)) (model.Mess
 	}
 	turn := model.Args{"threadId": id, "input": input}
 	switch effort := strings.ToLower(c.Reasoning); effort {
-	case "low", "medium", "high":
+	case "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent":
 		turn["effort"] = effort
 	case "enabled", "on":
 		turn["effort"] = "medium"
-	case "disabled", "off":
+	case "disabled", "off", "none":
 		turn["effort"] = "none"
 	}
 	var started struct{ Turn struct{ ID string } }
@@ -91,7 +72,7 @@ func (c Client) run(r *rpc, q model.Request, emit func(model.Delta)) (model.Mess
 		return empty, err
 	}
 	m, err := r.readTurn(id, started.Turn.ID, allowed, emit)
-	if m.Usage != nil && (c.Model == "" || c.Model == "auto") && thread.Model != "" && len(thread.Model) <= 200 && !strings.ContainsFunc(thread.Model, func(r rune) bool { return r < '!' || r > '~' }) {
+	if m.Usage != nil && (c.Model == "" || c.Model == "auto") && validID(thread.Model) {
 		m.Usage.Model = "chatgpt/" + thread.Model
 	}
 	return m, err
@@ -194,4 +175,33 @@ func (r *rpc) readTurn(thread, turn string, allowed map[string]bool, emit func(m
 			return m, nil
 		}
 	}
+}
+
+type threadInfo struct {
+	IsolatedDynamicTools                  bool
+	ModelProvider, Model, ReasoningEffort string
+	Thread                                struct {
+		ID        string
+		Ephemeral bool
+	}
+}
+
+func (c Client) startThread(r *rpc, system string, tools []model.Args) (threadInfo, error) {
+	start := model.Args{
+		"modelProvider": "openai", "ephemeral": true, "isolatedDynamicTools": true, "environments": []string{},
+		"baseInstructions": system, "developerInstructions": "Use only the supplied tools. The host handles all approvals and execution.",
+		"dynamicTools": tools,
+	}
+	if c.Model != "" && c.Model != "auto" {
+		start["model"] = c.Model
+	}
+	var thread threadInfo
+	if err := r.call("thread/start", start, &thread); err != nil {
+		return threadInfo{}, err
+	}
+	id := thread.Thread.ID
+	if !thread.IsolatedDynamicTools || !thread.Thread.Ephemeral || id == "" || thread.ModelProvider != "openai" {
+		return threadInfo{}, errors.New("Codex 未确认临时会话和工具隔离，已停止。请更新 Codex CLI")
+	}
+	return thread, nil
 }

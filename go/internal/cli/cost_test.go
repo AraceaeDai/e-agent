@@ -47,7 +47,7 @@ func TestSessionCost(t *testing.T) {
 		}
 		return out.String()
 	}
-	out := run("first\n/model gpt-5.4\nsecond\n/model unknown\nthird\n/cost\n/exit\n", "--model", "demo")
+	out := run("/thinking high\nfirst\n/model gpt-5.4\n/thinking low\nsecond\n/model unknown\nthird\n/cost\n/exit\n", "--model", "demo")
 	for _, want := range []string{"cost ≈$0.000600", "openai/demo  ≈$0.000600", "openai/gpt-5.4  ≈$0.002200", "openai/unknown  未计价", "≈$0.002800 (部分)", "1 次未计价", "缓存命中 800", "推理 75"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %s in %s", want, out)

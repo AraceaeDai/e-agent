@@ -108,28 +108,41 @@ func (c Client) Online(ctx context.Context, q model.Request) (model.Message, err
 func (c Client) Stream(ctx context.Context, q model.Request, emit func(model.Delta)) (model.Message, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	cmd, err := Command(ctx, "app-server")
+	var msg model.Message
+	err := withServer(ctx, func(r *rpc) error {
+		var err error
+		msg, err = c.run(r, q, emit)
+		return err
+	})
 	if err != nil {
 		return model.Message{}, err
 	}
+	return msg, nil
+}
+
+func withServer(ctx context.Context, run func(*rpc) error) error {
+	cmd, err := Command(ctx, "app-server")
+	if err != nil {
+		return err
+	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
-		return model.Message{}, err
+		return err
 	}
 	defer in.Close()
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return model.Message{}, err
+		return err
 	}
 	if err = cmd.Start(); err != nil {
-		return model.Message{}, err
+		return err
 	}
 	// One ephemeral process per model step. No hidden session survives switching,
 	// compaction, an approval refusal, or a cancelled request.
 	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
-	msg, err := c.run(newRPC(out, in), q, emit)
+	err = run(newRPC(out, in))
 	if ctx.Err() != nil {
-		return model.Message{}, ctx.Err()
+		return ctx.Err()
 	}
-	return msg, err
+	return err
 }
