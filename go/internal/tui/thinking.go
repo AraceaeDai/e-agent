@@ -1,25 +1,28 @@
 package tui
 
 import (
+	"context"
 	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/AraceaeDai/e-agent/go/providers/codex"
+	"github.com/AraceaeDai/e-agent/go/internal/models"
 )
 
 type catalogResult struct {
-	picker  *pickerModal
-	catalog codex.Catalog
-	err     error
+	picker *pickerModal
+	state  models.State
 }
 
-func (m *model) fetchCatalog() tea.Cmd {
+func (m *model) fetchCatalog(force bool) tea.Cmd {
 	picker, _ := m.pane.top().(*pickerModal)
-	ctx := m.ctx
+	ctx, cancel := context.WithCancel(m.ctx)
+	picker.onClose = func(m *model) { cancel(); m.notice = "" }
+	picker.title = "切换模型 · 正在读取列表…"
+	state := *m.selection
 	return func() tea.Msg {
-		catalog, err := codex.Discover(ctx)
-		return catalogResult{picker, catalog, err}
+		defer cancel()
+		return catalogResult{picker, state.Discover(ctx, force)}
 	}
 }
 

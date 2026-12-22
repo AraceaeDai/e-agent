@@ -170,6 +170,9 @@ func TestReadOnlyGroupingAndSubagentNesting(t *testing.T) {
 }
 
 func TestBottomPaneModalsAndApprovalPreemption(t *testing.T) {
+	for _, key := range []string{"OPENAI_API_KEY", "OPENAI_RESPONSES_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTHROPIC_API_KEY"} {
+		t.Setenv(key, "")
+	}
 	workDir := t.TempDir()
 	skillDir := filepath.Join(workDir, ".agents", "skills", "deploy-check")
 	if err := os.MkdirAll(skillDir, 0755); err != nil {

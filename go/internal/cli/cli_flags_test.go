@@ -626,6 +626,7 @@ func TestRunArgsReasoningFlagAndContextWindowAutoSizing(t *testing.T) {
 
 func TestRuntimeCommandsPlanBuildModelAndCommandTemplates(t *testing.T) {
 	setTestConfigDir(t)
+	isolateDiscovery(t)
 	workDir := t.TempDir()
 	cmdDir := filepath.Join(workDir, ".agents", "commands")
 	if err := os.MkdirAll(cmdDir, 0755); err != nil {
@@ -639,6 +640,10 @@ func TestRuntimeCommandsPlanBuildModelAndCommandTemplates(t *testing.T) {
 	var seenModels []string
 	var seenUserPrompts []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/models" {
+			fmt.Fprint(w, `{"data":[{"id":"test-model"}]}`)
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		var req struct {
 			Model    string `json:"model"`

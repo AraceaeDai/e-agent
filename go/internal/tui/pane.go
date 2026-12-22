@@ -8,7 +8,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/AraceaeDai/e-agent/go/internal/models"
 	"github.com/AraceaeDai/e-agent/go/sdk"
 	sdkmodel "github.com/AraceaeDai/e-agent/go/sdk/model"
 	"github.com/AraceaeDai/e-agent/go/sdk/session"
@@ -232,6 +231,9 @@ type pickerModal struct {
 func (p *pickerModal) kind() string { return p.modalKind }
 
 func (p *pickerModal) hint() string {
+	if p.modalKind == "model" {
+		return "↑↓ 选择   输入筛选或自定义   Ctrl+R 刷新   Enter 确认   Esc 返回"
+	}
 	if p.onSave != nil {
 		return "↑↓ 选择   Enter 本次会话   Ctrl+S 保存为此模型默认值   Esc 返回"
 	}
@@ -256,6 +258,15 @@ func (p *pickerModal) filtered(query string) []choice {
 }
 
 func (p *pickerModal) handleKey(m *model, k string, _ tea.KeyPressMsg) (modalResult, tea.Cmd) {
+	if k == "ctrl+r" && p.modalKind == "model" {
+		selected := m.selected
+		if p.onClose != nil {
+			p.onClose(m)
+		}
+		openModelPicker(m)
+		m.selected = selected
+		return modalHandled, m.fetchCatalog(true)
+	}
 	opts := p.filtered(m.editor.Value())
 	switch k {
 	case "esc":
@@ -394,24 +405,6 @@ func openSessionsPicker(m *model) {
 	})
 }
 
-var curatedModelNames = []string{
-	"gpt-5",
-	"gpt-5-mini",
-	"gpt-4.1",
-	"gpt-4o",
-	"o3",
-	"o4-mini",
-	"claude-sonnet-4",
-	"deepseek-chat",
-	"deepseek-reasoner",
-	"qwen3-coder",
-	"kimi-k2",
-	"glm-4.5",
-	"responses/gpt-5.4",
-	"anthropic/claude-sonnet-5-6",
-	"gemini/gemini-3.5-flash",
-}
-
 func openModelPicker(m *model) {
 	m.notice = "当前模型: " + m.name
 	seen := map[string]bool{}
@@ -436,13 +429,10 @@ func openModelPicker(m *model) {
 	for _, entry := range m.selection.Catalog.Models {
 		addModel("chatgpt/"+entry.ID, false)
 	}
-	if m.selection.CatalogErr != nil {
-		m.notice = "无法读取 Codex 模型列表，可手动输入模型名"
+	if notice := m.selection.CatalogNotice(); notice != "" {
+		m.notice = notice
 	}
-	for _, name := range curatedModelNames {
-		if models.Qualified(m.name) && !strings.Contains(name, "/") {
-			name = "openai/" + name
-		}
+	for _, name := range m.selection.APIChoices() {
 		addModel(name, false)
 	}
 	m.selected = 0

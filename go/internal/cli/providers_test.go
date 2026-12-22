@@ -6,12 +6,47 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
-func TestProviderSelection(t *testing.T) {
+func isolateDiscovery(t *testing.T) {
+	t.Helper()
 	t.Setenv("PATH", t.TempDir())
+	for _, key := range []string{"OPENAI_API_KEY", "OPENAI_RESPONSES_API_KEY", "OPENAI_RESPONSES_BASE_URL", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"} {
+		t.Setenv(key, "")
+	}
+}
+
+func TestPlainModelRefresh(t *testing.T) {
 	setTestConfigDir(t)
+	isolateDiscovery(t)
+	t.Setenv("EAGENT_PROVIDER", "responses")
+	t.Setenv("EAGENT_MCP", "")
+	t.Setenv("EAGENT_PLUGIN", "")
+	t.Setenv("OPENAI_RESPONSES_MODEL", "initial")
+	t.Setenv("OPENAI_RESPONSES_API_KEY", "test-key")
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.RequestURI != "/v1/models" || r.Header.Get("Authorization") != "Bearer test-key" {
+			t.Error("wrong endpoint or key")
+		}
+		fmt.Fprintf(w, `{"data":[{"id":"remote-%d"}]}`, calls.Add(1))
+	}))
+	defer server.Close()
+	t.Setenv("OPENAI_RESPONSES_BASE_URL", server.URL+"/v1")
+	var out bytes.Buffer
+	script := "/model\n/model\n/model --refresh\n/model responses/my-private-id\n/exit\n"
+	code := RunArgs([]string{"--dir", t.TempDir(), "--plain"}, strings.NewReader(script), &out)
+	got := out.String()
+	if code != 0 || calls.Load() != 2 || strings.Count(got, "model: responses/initial") != 3 || strings.Count(got, "responses/remote-1") != 2 || !strings.Contains(got, "responses/remote-2") || !strings.Contains(got, "model: responses/my-private-id") {
+		t.Fatal(code, got)
+	}
+}
+
+func TestProviderSelection(t *testing.T) {
+	setTestConfigDir(t)
+	isolateDiscovery(t)
 	t.Setenv("EAGENT_PROVIDER", "chatgpt")
 	t.Setenv("CHATGPT_MODEL", "")
 	t.Setenv("OPENAI_MODEL", "legacy")
