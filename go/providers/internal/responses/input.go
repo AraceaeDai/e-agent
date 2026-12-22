@@ -17,12 +17,24 @@ func Input(messages []model.Message) (string, []model.Args) {
 		case "tool":
 			items = append(items, model.Args{"type": "function_call_output", "call_id": m.ID, "output": m.Text})
 		default:
-			if m.Text != "" || len(m.Calls) == 0 {
+			if m.Text != "" || len(m.Parts) > 0 || len(m.Calls) == 0 {
 				kind := "input_text"
 				if m.Role == "assistant" {
 					kind = "output_text"
 				}
-				items = append(items, model.Args{"type": "message", "role": m.Role, "content": []model.Args{{"type": kind, "text": m.Text}}})
+				var content []model.Args
+				if m.Text != "" || len(m.Parts) == 0 {
+					content = append(content, model.Args{"type": kind, "text": m.Text})
+				}
+				for _, p := range m.Parts {
+					switch p.Type {
+					case "", "text":
+						content = append(content, model.Args{"type": kind, "text": p.Text})
+					case "image", "image_url":
+						content = append(content, model.Args{"type": "input_image", "image_url": p.ImageURL()})
+					}
+				}
+				items = append(items, model.Args{"type": "message", "role": m.Role, "content": content})
 			}
 			for _, c := range m.Calls {
 				items = append(items, model.Args{"type": "function_call", "name": c.Fn.Name, "call_id": c.ID, "arguments": c.Fn.Arguments})

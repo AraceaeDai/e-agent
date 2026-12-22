@@ -99,7 +99,8 @@ $env:EAGENT_PRICING = '{"openai/demo":{"input":1,"cached":0.25,"output":2}}'
 | `--dir <path>` | 指定项目工作区根目录 |
 | `--resume <id>` | 按会话编号恢复已有会话 |
 | `-p`, `--prompt <text>` | 单次非交互执行一条指令后退出 |
-| `--json` | 配合 `-p`/`--prompt` 按行输出脱敏后的 NDJSON 事件流（隐去已配置的模型 API 密钥） |
+| `-i`, `--image <path>` | 附加一张本地图片并单次运行。可重复使用，也可省略 `-p` |
+| `--json` | 配合 `-p`、`--prompt` 或 `--image` 按行输出脱敏后的 NDJSON 事件流（隐去已配置的模型 API 密钥） |
 | `--plan` | 以规划模式启动，拒绝 `write_file`、`edit_file` 和 `multi_edit`。手动审批模式下按只读命令规则放行 |
 | `--allow-readonly` | 手动审批模式下按规则放行部分命令（包括会执行项目代码的 `go test`）。AI 审批开启时仍逐次审批 |
 | `--reasoning <mode>` | 覆盖推理思考模式（`enabled`、`disabled`、`low`、`medium`、`high`） |
@@ -107,6 +108,22 @@ $env:EAGENT_PRICING = '{"openai/demo":{"input":1,"cached":0.25,"output":2}}'
 | `--inline` | 启用内联滚动视口并输出至终端原生 scrollback（等效于 `EAGENT_INLINE=1`） |
 | `--plain` | 强制使用逐行控制台模式（等效于 `EAGENT_PLAIN=1`） |
 | `--version` | 打印版本号并退出 |
+
+## 图片输入
+
+选择支持视觉输入的模型。在全屏、内联或逐行模式中输入 `检查 @截图.png 的布局`，路径含空格时写成 `@"界面 截图.png"`。图片引用前用空格或换行分隔。`@` 只读取项目内的图片，其他文件引用仍作为文字发送。
+
+Windows 全屏和内联模式还可以用 `Ctrl+V` 粘贴截图。如果终端拦截了这个快捷键，改用 `Alt+V`。输入框会插入 `[图片#1]`，等图片就绪后按 Enter 发送。删除标记即可移除图片。
+
+单次运行可以传入项目相对路径或绝对路径。下面的命令按顺序附加两张图。
+
+```sh
+eagent -p "对比两张截图的布局" --image before.png --image "after 2.png"
+```
+
+每条消息最多附加 4 张图片，每张不超过 4 MiB。支持 PNG、JPEG、GIF 和 WebP，具体格式还取决于模型。图片会发送给配置的模型服务，并以 Base64 存入本地明文会话。恢复会话或切换模型时，上下文里的图片会再次发送。处理敏感截图前请先检查内容和模型服务。
+
+SDK 可调用 `a.RunWithParts(ctx, "检查布局", sdk.ContentPart{Type: "image", MediaType: "image/png", Data: base64.StdEncoding.EncodeToString(data)})`。运行中可用 `SteerWithParts` 和 `FollowUpWithParts` 补充图片。
 
 ## 交互终端
 

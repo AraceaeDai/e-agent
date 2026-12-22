@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
+	"github.com/AraceaeDai/e-agent/go/internal/attachment"
 	"github.com/AraceaeDai/e-agent/go/internal/output"
 	"github.com/AraceaeDai/e-agent/go/internal/review"
 	"github.com/AraceaeDai/e-agent/go/sdk"
@@ -92,6 +93,7 @@ func consoleWithConfig(a *sdk.Agent, in io.Reader, out io.Writer, interactive bo
 			return
 		case s == "/help":
 			fmt.Fprintln(out, plugin.Builtins)
+			fmt.Fprintln(out, "附加项目图片：@图.png 或 @\"截图 1.png\"")
 			cmds := a.Commands()
 			for n := range cmds {
 				fmt.Fprintln(out, n)
@@ -113,12 +115,12 @@ func consoleWithConfig(a *sdk.Agent, in io.Reader, out io.Writer, interactive bo
 			runCompact(a, out)
 		case strings.HasPrefix(s, "/"):
 			if expanded, ok := expandTemplateCommand(a, s); ok {
-				runTurn(a, expanded, lines, out, interactive, sig, cfg.project, true)
+				runTurn(a, s, expanded, lines, out, interactive, sig, cfg.project, true)
 			} else {
 				fmt.Fprintln(out, localWithConfig(a, cfg, s))
 			}
 		default:
-			runTurn(a, s, lines, out, interactive, sig, cfg.project, false)
+			runTurn(a, s, s, lines, out, interactive, sig, cfg.project, false)
 		}
 	}
 }
@@ -143,7 +145,12 @@ func runCompact(a *sdk.Agent, out io.Writer) {
 
 // Only the console writes output and consumes input. The worker owns session
 // state until it sends done. Cancellation also releases a blocked approval.
-func runTurn(a *sdk.Agent, s string, lines *input, out io.Writer, interactive bool, sig <-chan os.Signal, project *review.Project, template bool) {
+func runTurn(a *sdk.Agent, raw, s string, lines *input, out io.Writer, interactive bool, sig <-chan os.Signal, project *review.Project, template bool) {
+	parts, err := attachment.Load(a.Root, raw, nil)
+	if err != nil {
+		fmt.Fprintln(out, err)
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	trusted := project.Enabled()
@@ -190,7 +197,7 @@ func runTurn(a *sdk.Agent, s string, lines *input, out io.Writer, interactive bo
 			return sdk.Deny, ctx.Err()
 		}
 	}
-	go func() { r, err := a.Run(ctx, s); done <- outcome{r, err} }()
+	go func() { r, err := a.RunWithParts(ctx, s, parts...); done <- outcome{r, err} }()
 	var approving, started bool
 	display := output.NewTurn(out)
 	for {
@@ -247,10 +254,17 @@ func runTurn(a *sdk.Agent, s string, lines *input, out io.Writer, interactive bo
 			}
 			var err error
 			switch cmd {
-			case "/steer":
-				err = a.Steer(strings.TrimSpace(arg))
-			case "/follow":
-				err = a.FollowUp(strings.TrimSpace(arg))
+			case "/steer", "/follow":
+				text := strings.TrimSpace(arg)
+				var parts []sdk.ContentPart
+				parts, err = attachment.Load(a.Root, text, nil)
+				if err == nil {
+					if cmd == "/steer" {
+						err = a.SteerWithParts(text, parts...)
+					} else {
+						err = a.FollowUpWithParts(text, parts...)
+					}
+				}
 			case "":
 				continue
 			default:

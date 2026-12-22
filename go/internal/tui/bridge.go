@@ -63,10 +63,20 @@ func (m *model) closeLiveCells() {
 // The worker owns the session until finished. Only concurrent control methods
 // may be called from the UI while it runs.
 func (m *model) start(input string) tea.Cmd {
-	return m.startTurn(input, m.project.Enabled())
+	return m.startTurn(input, input, m.project.Enabled())
 }
 
-func (m *model) startTurn(input string, autoReview bool) tea.Cmd {
+// Resolve only the original input. A project template may contain its own @paths.
+func (m *model) startTurn(raw, input string, autoReview bool) tea.Cmd {
+	parts, err := m.clips.Load(m.root, raw, nil)
+	if err != nil {
+		m.notice = err.Error()
+		m.editor.SetValue(raw)
+		m.editor.CursorEnd()
+		m.resize(m.width, m.height)
+		return nil
+	}
+	m.clips = nil
 	ctx, cancel := context.WithCancel(m.ctx)
 	if autoReview {
 		ctx = review.Enable(ctx)
@@ -138,7 +148,7 @@ func (m *model) startTurn(input string, autoReview bool) tea.Cmd {
 		if compact {
 			f.err = a.Compact(ctx)
 		} else {
-			f.result, f.err = a.Run(ctx, input)
+			f.result, f.err = a.RunWithParts(ctx, input, parts...)
 		}
 		a.OnEvent, a.Approve, a.Approver = oldEvent, oldApprove, oldApprover
 		send(f)
@@ -330,19 +340,24 @@ func (m *model) finish(f finished) {
 }
 
 func (m *model) queue(s string, follow bool) bool {
-	var err error
+	parts, err := m.clips.Load(m.root, s, nil)
+	if err != nil {
+		m.notice = err.Error()
+		return false
+	}
 	kind := "steer"
 	if follow {
 		kind = "follow_up"
-		err = m.agent.FollowUp(s)
+		err = m.agent.FollowUpWithParts(s, parts...)
 	} else {
-		err = m.agent.Steer(s)
+		err = m.agent.SteerWithParts(s, parts...)
 	}
 	if err != nil {
 		m.notice = err.Error()
 		return false
 	}
 	m.pendingQueue = append(m.pendingQueue, queuedEntry{kind: kind, text: s})
+	m.clips = nil
 	m.editor.Reset()
 	m.notice = "已排队"
 	return true

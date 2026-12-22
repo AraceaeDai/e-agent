@@ -15,9 +15,9 @@ func (c Client) run(r *rpc, q model.Request, emit func(model.Delta)) (model.Mess
 		return empty, err
 	}
 	messages := q.Messages
-	prompt := "Continue the current task using the tool results above."
+	prompt := model.Message{Text: "Continue the current task using the tool results above."}
 	if n := len(messages); n > 0 && messages[n-1].Role == "user" {
-		prompt = messages[n-1].Text
+		prompt = messages[n-1]
 		messages = messages[:n-1]
 	}
 	system, history := responses.Input(messages)
@@ -65,7 +65,19 @@ func (c Client) run(r *rpc, q model.Request, emit func(model.Delta)) (model.Mess
 			return empty, err
 		}
 	}
-	turn := model.Args{"threadId": id, "input": []model.Args{{"type": "text", "text": prompt}}}
+	var input []model.Args
+	if prompt.Text != "" || len(prompt.Parts) == 0 {
+		input = append(input, model.Args{"type": "text", "text": prompt.Text})
+	}
+	for _, p := range prompt.Parts {
+		switch p.Type {
+		case "", "text":
+			input = append(input, model.Args{"type": "text", "text": p.Text})
+		case "image", "image_url":
+			input = append(input, model.Args{"type": "image", "url": p.ImageURL()})
+		}
+	}
+	turn := model.Args{"threadId": id, "input": input}
 	switch effort := strings.ToLower(c.Reasoning); effort {
 	case "low", "medium", "high":
 		turn["effort"] = effort

@@ -87,6 +87,12 @@ func (l Loop) runTool(ctx context.Context, c model.Call) (model.Message, error) 
 // committed with the first valid reply. Accepted tool calls always get results
 // unless execution suspends via ErrYield.
 func (l Loop) Run(ctx context.Context, history []model.Message, input string) ([]model.Message, error) {
+	return l.RunWithParts(ctx, history, input)
+}
+
+// RunWithParts adds ordered content blocks after the initial user text.
+func (l Loop) RunWithParts(ctx context.Context, history []model.Message, input string, parts ...model.ContentPart) ([]model.Message, error) {
+	user := model.Message{Role: "user", Text: input, Parts: append([]model.ContentPart(nil), parts...)}
 	if l.Complete == nil {
 		return history, errors.New("missing model completion function")
 	}
@@ -115,8 +121,8 @@ func (l Loop) Run(ctx context.Context, history []model.Message, input string) ([
 			}
 		}
 		q = append([]model.Message(nil), history...)
-		if input != "" {
-			q = append(q, model.Message{Role: "user", Text: input})
+		if input != "" || len(parts) > 0 {
+			q = append(q, user)
 		} else if l.NextInput != nil {
 			extra, err := l.NextInput(q, false)
 			if err != nil {
@@ -126,7 +132,7 @@ func (l Loop) Run(ctx context.Context, history []model.Message, input string) ([
 			q = history
 		}
 	} else {
-		q = append(history[:len(history):len(history)], model.Message{Role: "user", Text: input})
+		q = append(history[:len(history):len(history)], user)
 	}
 
 	for step := 0; step < l.Limit; step++ {

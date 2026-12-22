@@ -14,6 +14,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
+	"github.com/AraceaeDai/e-agent/go/internal/attachment"
 	"github.com/AraceaeDai/e-agent/go/internal/models"
 	"github.com/AraceaeDai/e-agent/go/internal/review"
 	"github.com/AraceaeDai/e-agent/go/providers/codex"
@@ -49,6 +50,8 @@ type model struct {
 	work                                   sync.WaitGroup
 	events                                 chan tea.Msg
 	editor                                 textarea.Model
+	clips                                  attachment.Clipboard
+	clipID                                 int
 	items                                  []item
 	history                                []string
 	histIdx                                int
@@ -377,6 +380,7 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 	raw := s
 	if m.busy {
 		if s == "/cancel" {
+			m.clips = nil
 			m.editor.Reset()
 			m.histIdx = -1
 			m.draft = ""
@@ -397,6 +401,11 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 		}
 		return nil
 	}
+	defer func() {
+		if m.editor.Value() == "" {
+			m.clips = nil
+		}
+	}()
 	m.editor.Reset()
 	m.sessions = nil
 	m.pane.clear()
@@ -410,7 +419,7 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 	case "/exit":
 		return tea.Quit
 	case "/help":
-		m.add("操作", "/ 打开命令列表   @ 引用文件   Shift+Tab 切换只读规划   ↑↓ 选择/历史   Enter 确认\nAlt+Enter 换行   PgUp/PgDn 翻页   Ctrl+O 展开工具与思考   Ctrl+T 内联全屏记录\n/ui（或 /open-tui）打开界面与底栏设置   /login 登录 ChatGPT 订阅   /model 选择模型   /cost 查看费用   /skills 选择技能\n/inline 与 /fullscreen 切换视口   运行中 Enter 补充指令，Tab 排队，Esc 取消\n/trust 查看状态，/trust on 信任项目并启用 AI 逐次审批，/trust off 撤销\n审批时 y 允许一次，a 本会话允许（仅手动模式），n/Esc 拒绝，←→ 选择后 Enter 确认")
+		m.add("操作", "/ 打开命令列表   @ 引用文件或附加图片   Windows Ctrl+V / Alt+V 粘贴截图\nShift+Tab 切换只读规划   ↑↓ 选择/历史   Enter 确认\nAlt+Enter 换行   PgUp/PgDn 翻页   Ctrl+O 展开工具与思考   Ctrl+T 内联全屏记录\n/ui（或 /open-tui）打开界面与底栏设置   /login 登录 ChatGPT 订阅   /model 选择模型   /cost 查看费用   /skills 选择技能\n/inline 与 /fullscreen 切换视口   运行中 Enter 补充指令，Tab 排队，Esc 取消\n/trust 查看状态，/trust on 信任项目并启用 AI 逐次审批，/trust off 撤销\n审批时 y 允许一次，a 本会话允许（仅手动模式），n/Esc 拒绝，←→ 选择后 Enter 确认")
 		return m.flushInlineCmd()
 	case "/ui", "/open-tui":
 		openSettingsModal(m)
@@ -465,7 +474,7 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 			return m.start(s)
 		}
 		if expanded, ok := expandCommandTemplate(m.agent, s); ok {
-			return m.startTurn(expanded, false)
+			return m.startTurn(s, expanded, false)
 		}
 		if m.local == nil {
 			m.add("会话", "unknown command")
@@ -610,6 +619,18 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, nil
+	case pastedImage:
+		if _, pending := m.clips[v.marker]; !pending {
+			return m, nil
+		}
+		if v.err != nil {
+			delete(m.clips, v.marker)
+			m.notice = v.err.Error()
+		} else {
+			m.clips[v.marker] = v.part
+			m.notice = v.marker + " 已就绪"
+		}
+		return m, nil
 	case tea.PasteMsg:
 		if m.inline && m.transcriptOverlay {
 			return m, nil
@@ -712,6 +733,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		atOpts := m.atChoices()
 		opts := m.options()
 		switch k {
+		case "ctrl+v", "alt+v":
+			if cmd := m.pasteImage(); cmd != nil {
+				return m, cmd
+			}
+			if k == "alt+v" {
+				m.notice = "未检测到剪贴板图片，可用 @文件名 附加项目图片"
+				return m, nil
+			}
 		case "shift+tab":
 			if !m.busy {
 				m.SetPlanMode(!m.planMode)
@@ -728,6 +757,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.selected = 0
 			} else if m.sessions != nil || strings.HasPrefix(m.editor.Value(), "/") {
 				m.sessions = nil
+				m.clips = nil
 				m.editor.Reset()
 				m.histIdx = -1
 				m.draft = ""
@@ -737,6 +767,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.interrupt()
 			} else {
 				m.offset = 0
+				m.clips = nil
 				m.editor.Reset()
 				m.histIdx = -1
 				m.draft = ""
@@ -778,6 +809,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				prefix, _, _ := trailingAtToken(m.editor.Value())
 				m.selected = 0
 				m.atDismissed = ""
+				if path := strings.TrimPrefix(chosen, "@"); attachment.IsImage(path) && strings.ContainsAny(path, " \t") {
+					chosen = "@\"" + path + "\""
+				}
 				m.editor.SetValue(prefix + chosen + " ")
 				m.editor.CursorEnd()
 				m.resize(m.width, m.height)

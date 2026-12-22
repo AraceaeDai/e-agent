@@ -8,7 +8,7 @@ import (
 	"github.com/AraceaeDai/e-agent/go/sdk/model"
 )
 
-func (a *Agent) loop(ctx context.Context, input string, resumePending bool) (string, error) {
+func (a *Agent) loop(ctx context.Context, input string, resumePending bool, parts []model.ContentPart) (string, error) {
 	rules, err := a.buildPrompt(ctx)
 	if err != nil {
 		return "", err
@@ -56,7 +56,7 @@ func (a *Agent) loop(ctx context.Context, input string, resumePending bool) (str
 		},
 		NextInput: a.acceptInputs,
 	}
-	history, err := loop.Run(ctx, a.History, input)
+	history, err := loop.RunWithParts(ctx, a.History, input, parts...)
 	a.History = history
 	if err != nil {
 		return "", err

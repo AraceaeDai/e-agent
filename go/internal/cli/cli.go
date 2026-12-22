@@ -19,6 +19,7 @@ import (
 	"github.com/AraceaeDai/e-agent/go/extensions/mcp"
 	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
 	"github.com/AraceaeDai/e-agent/go/extensions/skill"
+	"github.com/AraceaeDai/e-agent/go/internal/attachment"
 	"github.com/AraceaeDai/e-agent/go/internal/fileio"
 	"github.com/AraceaeDai/e-agent/go/internal/models"
 	"github.com/AraceaeDai/e-agent/go/internal/output"
@@ -73,6 +74,7 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 		dir           string
 		resumeID      string
 		prompt        string
+		images        []string
 		reasoning     string
 		stream        bool
 		plain         bool
@@ -88,13 +90,16 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 	fs.StringVar(&resumeID, "resume", "", "resume session by ID")
 	fs.StringVar(&prompt, "prompt", "", "run a single prompt non-interactively and exit")
 	fs.StringVar(&prompt, "p", "", "shorthand for --prompt")
+	addImage := func(path string) error { images = append(images, path); return nil }
+	fs.Func("image", "attach a local image to a single prompt (repeatable)", addImage)
+	fs.Func("i", "shorthand for --image", addImage)
 	fs.StringVar(&reasoning, "reasoning", "", "override reasoning mode (enabled, disabled, low, medium, high)")
 	fs.BoolVar(&stream, "stream", false, "enable streaming model responses")
 	fs.BoolVar(&plain, "plain", false, "force line-by-line console mode")
 	fs.BoolVar(&inline, "inline", false, "use inline TUI viewport with native terminal scrollback")
 	fs.BoolVar(&allowReadOnly, "allow-readonly", false, "auto-allow safe read-only commands")
 	fs.BoolVar(&planMode, "plan", false, "start in read-only plan mode")
-	fs.BoolVar(&jsonOutput, "json", false, "emit newline-delimited JSON events (requires --prompt)")
+	fs.BoolVar(&jsonOutput, "json", false, "emit newline-delimited JSON events (requires --prompt or --image)")
 	fs.BoolVar(&showVersion, "version", false, "print version and exit")
 
 	if err := fs.Parse(args); err != nil {
@@ -108,7 +113,7 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 		return 0
 	}
 
-	var hasPrompt bool
+	hasPrompt := len(images) > 0
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "p" || f.Name == "prompt" {
 			hasPrompt = true
@@ -247,20 +252,25 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 	}
 
 	if hasPrompt {
-		if strings.TrimSpace(prompt) == "" {
+		if strings.TrimSpace(prompt) == "" && len(images) == 0 {
 			fmt.Fprintln(out, "empty prompt")
 			return 1
 		}
 		ctx := context.Background()
+		parts, err := attachment.Load(a.Root, prompt, images)
+		if err != nil {
+			fmt.Fprintln(out, err)
+			return 1
+		}
 		if expanded, ok := expandTemplateCommand(a, prompt); ok {
 			prompt = expanded
 		} else if project.Enabled() {
 			ctx = review.Enable(ctx)
 		}
 		if jsonOutput {
-			return runSingleShotJSON(ctx, a, prompt, out)
+			return runSingleShotJSON(ctx, a, prompt, out, parts...)
 		}
-		return runSingleShot(ctx, a, prompt, out)
+		return runSingleShot(ctx, a, prompt, out, parts...)
 	}
 
 	useInline := inline || os.Getenv("EAGENT_INLINE") == "1"
@@ -278,14 +288,14 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 	return 0
 }
 
-func runSingleShot(ctx context.Context, a *sdk.Agent, prompt string, out io.Writer) int {
+func runSingleShot(ctx context.Context, a *sdk.Agent, prompt string, out io.Writer, parts ...sdk.ContentPart) int {
 	prevEvent := a.OnEvent
 	defer func() { a.OnEvent = prevEvent }()
 	display := output.NewTurn(out)
 	a.OnEvent = display.Event
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
-	res, err := a.Run(ctx, prompt)
+	res, err := a.RunWithParts(ctx, prompt, parts...)
 	display.Finish(res.Text, res.LastCommand, res.Edited, err)
 	if err != nil || res.Status != sdk.Completed {
 		return 1
@@ -293,7 +303,7 @@ func runSingleShot(ctx context.Context, a *sdk.Agent, prompt string, out io.Writ
 	return 0
 }
 
-func runSingleShotJSON(ctx context.Context, a *sdk.Agent, prompt string, out io.Writer) int {
+func runSingleShotJSON(ctx context.Context, a *sdk.Agent, prompt string, out io.Writer, parts ...sdk.ContentPart) int {
 	prevEvent := a.OnEvent
 	defer func() { a.OnEvent = prevEvent }()
 	secrets := []string{os.Getenv("OPENAI_API_KEY"), os.Getenv("OPENAI_RESPONSES_API_KEY"), os.Getenv("ANTHROPIC_API_KEY"), os.Getenv("GEMINI_API_KEY"), os.Getenv("GOOGLE_API_KEY")}
@@ -311,7 +321,7 @@ func runSingleShotJSON(ctx context.Context, a *sdk.Agent, prompt string, out io.
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
-	res, err := a.Run(ctx, prompt)
+	res, err := a.RunWithParts(ctx, prompt, parts...)
 	if err != nil || res.Status != sdk.Completed {
 		return 1
 	}
