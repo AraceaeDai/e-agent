@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/AraceaeDai/e-agent/go/internal/output"
@@ -18,21 +19,36 @@ const (
 	cellTool
 )
 
+type renderOptions struct {
+	expanded  bool
+	toolView  ToolViewStyle
+	iconMode  IconMode
+	peekLines int
+	tickFrame int
+}
+
 type item struct {
 	cache                         *renderedItem
 	kind                          cellKind
 	label, body, args, id, detail string
 	parentID                      string
+	startedAt                     time.Time
+	duration                      time.Duration
 	done                          bool
 }
 
 type mdState struct {
-	inCode bool
+	inCode   bool
+	codeLang string
 }
 
 type renderedItem struct {
 	width                     int
 	expanded, done            bool
+	toolView                  ToolViewStyle
+	iconMode                  IconMode
+	peekLines                 int
+	duration                  time.Duration
 	kind                      cellKind
 	label, body, args, detail string
 	parentID                  string
@@ -42,12 +58,28 @@ type renderedItem struct {
 	lines                     []string
 }
 
+func invalidateItemCaches(items []item) {
+	for i := range items {
+		items[i].cache = nil
+	}
+}
+
+func (m *model) currentRenderOptions() renderOptions {
+	return renderOptions{
+		expanded:  m.expanded,
+		toolView:  m.uiCfg.ToolView,
+		iconMode:  m.uiCfg.IconMode,
+		peekLines: m.uiCfg.ThinkingPeekLines,
+		tickFrame: m.tickFrame,
+	}
+}
+
 // renderTranscriptSlice renders a contiguous slice of items into terminal lines,
 // collapsing consecutive successful read-only exploration tool calls when collapsed.
-func renderTranscriptSlice(items []item, w int, expanded bool) []string {
+func renderTranscriptSlice(items []item, w int, opts renderOptions) []string {
 	var lines []string
 	for i := 0; i < len(items); {
-		if !expanded && isGroupableReadOnly(items[i]) {
+		if !opts.expanded && isGroupableReadOnly(items[i]) {
 			parent := items[i].parentID
 			j := i + 1
 			for j < len(items) && isGroupableReadOnly(items[j]) && items[j].parentID == parent {
@@ -59,7 +91,7 @@ func renderTranscriptSlice(items []item, w int, expanded bool) []string {
 				continue
 			}
 		}
-		lines = append(lines, ensureRendered(&items[i], w, expanded)...)
+		lines = append(lines, ensureRendered(&items[i], w, opts)...)
 		i++
 	}
 	return lines
@@ -108,10 +140,13 @@ func renderReadOnlyGroup(group []item, w int, parentID string) []string {
 	return lines
 }
 
-func ensureRendered(it *item, w int, expanded bool) []string {
+func ensureRendered(it *item, w int, opts renderOptions) []string {
+	liveAnimated := !it.done && (it.kind == cellReasoning || it.kind == cellTool)
 	c := it.cache
-	if c != nil && c.width == w && c.expanded == expanded && c.done == it.done && c.kind == it.kind &&
-		c.label == it.label && c.body == it.body && c.args == it.args && c.detail == it.detail && c.parentID == it.parentID {
+	if !liveAnimated && c != nil && c.width == w && c.expanded == opts.expanded && c.done == it.done &&
+		c.toolView == opts.toolView && c.iconMode == opts.iconMode && c.peekLines == opts.peekLines &&
+		c.duration == it.duration && c.kind == it.kind && c.label == it.label && c.body == it.body &&
+		c.args == it.args && c.detail == it.detail && c.parentID == it.parentID {
 		return c.lines
 	}
 
@@ -121,17 +156,20 @@ func ensureRendered(it *item, w int, expanded bool) []string {
 			innerW = max(1, w-4)
 		}
 		bodyW := max(1, innerW-2)
-		reuse := c != nil && c.width == w && c.expanded == expanded && !c.done &&
+		reuse := c != nil && c.width == w && c.expanded == opts.expanded && !c.done &&
 			c.kind == it.kind && c.label == it.label && c.parentID == it.parentID &&
 			strings.HasPrefix(it.body, c.body)
 		if !reuse {
 			c = &renderedItem{
-				width:    w,
-				expanded: expanded,
-				done:     false,
-				kind:     it.kind,
-				label:    it.label,
-				parentID: it.parentID,
+				width:     w,
+				expanded:  opts.expanded,
+				toolView:  opts.toolView,
+				iconMode:  opts.iconMode,
+				peekLines: opts.peekLines,
+				done:      false,
+				kind:      it.kind,
+				label:     it.label,
+				parentID:  it.parentID,
 			}
 		}
 		if lastNL := strings.LastIndexByte(it.body, '\n'); lastNL >= c.committedBytes {
@@ -153,23 +191,29 @@ func ensureRendered(it *item, w int, expanded bool) []string {
 		return c.lines
 	}
 
-	lines := it.render(w, expanded)
-	it.cache = &renderedItem{
-		width:    w,
-		expanded: expanded,
-		done:     it.done,
-		kind:     it.kind,
-		label:    it.label,
-		body:     it.body,
-		args:     it.args,
-		detail:   it.detail,
-		parentID: it.parentID,
-		lines:    lines,
+	lines := it.render(w, opts)
+	if !liveAnimated {
+		it.cache = &renderedItem{
+			width:     w,
+			expanded:  opts.expanded,
+			done:      it.done,
+			toolView:  opts.toolView,
+			iconMode:  opts.iconMode,
+			peekLines: opts.peekLines,
+			duration:  it.duration,
+			kind:      it.kind,
+			label:     it.label,
+			body:      it.body,
+			args:      it.args,
+			detail:    it.detail,
+			parentID:  it.parentID,
+			lines:     lines,
+		}
 	}
 	return lines
 }
 
-func (it item) render(w int, expanded bool) []string {
+func (it item) render(w int, opts renderOptions) []string {
 	innerW := w
 	if it.parentID != "" {
 		innerW = max(1, w-4)
@@ -177,9 +221,13 @@ func (it item) render(w int, expanded bool) []string {
 	var lines []string
 	switch {
 	case it.kind == cellReasoning:
-		lines = it.renderReasoning(innerW, expanded)
+		lines = it.renderReasoning(innerW, opts)
 	case it.kind == cellTool || it.id != "":
-		lines = it.renderTool(innerW, expanded)
+		if opts.toolView == ToolViewClassic {
+			lines = it.renderToolClassic(innerW, opts.expanded)
+		} else {
+			lines = it.renderToolCompact(innerW, opts)
+		}
 	default:
 		lines = it.renderMessage(innerW)
 	}
@@ -299,9 +347,10 @@ func prosePlain(body string, w int) []string {
 	return out
 }
 
-func (it item) renderReasoning(w int, expanded bool) []string {
+func (it item) renderReasoning(w int, opts renderOptions) []string {
 	cleaned := strings.TrimRight(clean(it.body), "\n")
-	if expanded {
+	glyphs := resolveGlyphs(opts.iconMode)
+	if opts.expanded {
 		lines := []string{muted.Bold(true).Render("思考")}
 		if cleaned == "" {
 			lines = append(lines, muted.Render("│ "))
@@ -315,18 +364,43 @@ func (it item) renderReasoning(w int, expanded bool) []string {
 		return append(lines, "")
 	}
 	if !it.done {
-		lines := []string{muted.Render("⋯ 思考中")}
-		if cleaned != "" {
-			liveLines := wrapLines(cleaned, max(1, w-2))
-			const maxLiveReasoning = 2
-			if len(liveLines) > maxLiveReasoning {
-				liveLines = liveLines[len(liveLines)-maxLiveReasoning:]
-			}
-			for _, l := range liveLines {
-				lines = append(lines, muted.Render("  "+l))
+		if opts.peekLines <= 0 {
+			return []string{ansi.Truncate(muted.Render(glyphs.thinking+" 思考中…"), w, "…")}
+		}
+		spin := spinnerFrames[opts.tickFrame%len(spinnerFrames)]
+		marker := glyphs.thinking + " 思考中 " + spin
+		markerW := ansi.StringWidth(marker) + 1
+		contentW := max(1, w-markerW)
+		indent := strings.Repeat(" ", markerW)
+		var nonEmpty []string
+		for _, l := range strings.Split(cleaned, "\n") {
+			if t := strings.TrimSpace(l); t != "" {
+				nonEmpty = append(nonEmpty, t)
 			}
 		}
-		return lines
+		if len(nonEmpty) == 0 {
+			return []string{ansi.Truncate(accent.Render(marker), w, "…")}
+		}
+		if opts.peekLines == 1 {
+			tail := tailClip(nonEmpty[len(nonEmpty)-1], contentW)
+			return []string{ansi.Truncate(accent.Render(marker)+" "+muted.Render(tail), w, "…")}
+		}
+		if len(nonEmpty) >= 2 {
+			first := tailClip(nonEmpty[len(nonEmpty)-2], contentW)
+			second := tailClip(nonEmpty[len(nonEmpty)-1], contentW)
+			return []string{
+				ansi.Truncate(accent.Render(marker)+" "+muted.Render(first), w, "…"),
+				ansi.Truncate(indent+muted.Render(second), w, "…"),
+			}
+		}
+		wrapped := wrap(nonEmpty[0], contentW)
+		if len(wrapped) >= 2 {
+			return []string{
+				ansi.Truncate(accent.Render(marker)+" "+muted.Render(wrapped[len(wrapped)-2]), w, "…"),
+				ansi.Truncate(indent+muted.Render(wrapped[len(wrapped)-1]), w, "…"),
+			}
+		}
+		return []string{ansi.Truncate(accent.Render(marker)+" "+muted.Render(wrapped[0]), w, "…")}
 	}
 	rawLines := strings.Split(cleaned, "\n")
 	first := ""
@@ -336,18 +410,274 @@ func (it item) renderReasoning(w int, expanded bool) []string {
 			break
 		}
 	}
-	head := muted.Render("◇ 已思考")
+	head := mint.Render(glyphs.done) + " " + muted.Render("已思考")
 	if first != "" {
 		preview := ansi.Truncate(first, max(1, w/2), "…")
-		head += "  " + muted.Render(preview)
+		head += dim.Render(" · ") + muted.Render(preview)
 	}
 	if len(rawLines) > 1 {
-		head += muted.Render(fmt.Sprintf(" · 共 %d 行", len(rawLines)))
+		head += dim.Render(fmt.Sprintf(" · 共 %d 行", len(rawLines)))
 	}
 	return []string{ansi.Truncate(head, w, "…")}
 }
 
-func (it item) renderTool(w int, expanded bool) []string {
+func tailClip(s string, maxW int) string {
+	if maxW <= 0 {
+		return ""
+	}
+	if ansi.StringWidth(s) <= maxW {
+		return s
+	}
+	runes := []rune(s)
+	budget := max(1, maxW-1)
+	w := 0
+	start := len(runes)
+	for i := len(runes) - 1; i >= 0; i-- {
+		rw := ansi.StringWidth(string(runes[i]))
+		if w+rw > budget {
+			break
+		}
+		w += rw
+		start = i
+	}
+	return "…" + string(runes[start:])
+}
+
+func toolDisplayLabel(name string) string {
+	switch name {
+	case "read_file":
+		return "Read"
+	case "edit_file":
+		return "Edit"
+	case "multi_edit":
+		return "MultiEdit"
+	case "write_file":
+		return "Write"
+	case "run_command":
+		return "Run"
+	case "read_output":
+		return "ReadOutput"
+	case "search":
+		return "Search"
+	case "list_files":
+		return "List"
+	case "read_skill":
+		return "Skill"
+	case "subagent":
+		return "Subagent"
+	case "batch_map":
+		return "BatchMap"
+	default:
+		return single(name)
+	}
+}
+
+func countNonEmptyLines(s string) int {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return 0
+	}
+	return strings.Count(trimmed, "\n") + 1
+}
+
+func firstNonEmptyLine(s string) string {
+	for _, l := range strings.Split(clean(s), "\n") {
+		if t := strings.TrimSpace(l); t != "" {
+			return t
+		}
+	}
+	return ""
+}
+
+func (it item) renderToolCompact(w int, opts renderOptions) []string {
+	glyphs := resolveGlyphs(opts.iconMode)
+	isDiffTool := it.body == "edit_file" || it.body == "multi_edit" || it.body == "write_file"
+	isError := it.done && strings.HasPrefix(it.detail, "error:")
+
+	var cmdResult struct {
+		Exit           *int
+		Stdout, Stderr string
+	}
+	isCmdJSON := it.done && it.body == "run_command" && json.Unmarshal([]byte(it.detail), &cmdResult) == nil && cmdResult.Exit != nil
+	if isCmdJSON && *cmdResult.Exit != 0 {
+		isError = true
+	}
+
+	dotStyle := mint
+	titleStyle := dim
+	if !it.done {
+		if opts.tickFrame%2 == 0 {
+			dotStyle = gold
+		} else {
+			dotStyle = accent
+		}
+		titleStyle = primary.Bold(true)
+	} else if isError {
+		dotStyle = red
+		titleStyle = red.Bold(true)
+	}
+
+	label := toolDisplayLabel(it.body)
+	head := dotStyle.Render(glyphs.toolCall) + " " + titleStyle.Render(label)
+	if it.args != "" {
+		argStyle := dim
+		if !it.done || isError {
+			argStyle = muted
+		}
+		head += argStyle.Render("(" + single(it.args) + ")")
+	}
+	lines := []string{ansi.Truncate(head, w, "…")}
+
+	gutter := "  " + dim.Render(glyphs.toolResult) + "  "
+	indent := "  " + strings.Repeat(" ", ansi.StringWidth(glyphs.toolResult)) + "  "
+	gutterW := ansi.StringWidth(gutter)
+	innerW := max(1, w-gutterW)
+
+	if opts.expanded {
+		expGutter := "  " + dim.Render("│") + "  "
+		expW := max(1, w-ansi.StringWidth(expGutter))
+		if it.detail != "" {
+			if (isDiffTool || isUnifiedDiff(it.detail)) && !strings.HasPrefix(it.detail, "error:") {
+				for _, l := range renderDiffLines(it.detail, expW) {
+					lines = append(lines, expGutter+l)
+				}
+			} else {
+				for _, l := range prose(it.detail, expW, false) {
+					lines = append(lines, expGutter+l)
+				}
+			}
+		}
+		return lines
+	}
+
+	if !it.done {
+		var liveLines []string
+		if it.detail != "" {
+			allLive := prose(strings.TrimRight(it.detail, "\n"), innerW, false)
+			const maxLive = 3
+			if len(allLive) > maxLive {
+				allLive = allLive[len(allLive)-maxLive:]
+			}
+			liveLines = allLive
+		}
+		runLabel := "Running…"
+		if !it.startedAt.IsZero() {
+			if d := time.Since(it.startedAt); d >= 100*time.Millisecond {
+				runLabel += " " + formatDurationShort(d)
+			}
+		}
+		if len(liveLines) == 0 {
+			lines = append(lines, gutter+gold.Render(runLabel))
+		} else {
+			for i, l := range liveLines {
+				prefix := indent
+				if i == 0 {
+					prefix = gutter
+				}
+				lines = append(lines, prefix+muted.Render(l))
+			}
+			lines = append(lines, indent+gold.Render(runLabel))
+		}
+		return lines
+	}
+
+	durSuffix := ""
+	if it.duration >= 10*time.Millisecond {
+		durSuffix = " · " + formatDurationShort(it.duration)
+	}
+
+	if isCmdJSON {
+		combined := strings.TrimSpace(cmdResult.Stdout + "\n" + cmdResult.Stderr)
+		if *cmdResult.Exit == 0 {
+			n := countNonEmptyLines(combined)
+			summary := "no output"
+			if n == 1 {
+				summary = "1 line"
+			} else if n > 1 {
+				summary = fmt.Sprintf("%d lines", n)
+			}
+			lines = append(lines, ansi.Truncate(gutter+dim.Render("Done · "+summary+durSuffix), w, "…"))
+		} else {
+			errLine := firstNonEmptyLine(cmdResult.Stderr)
+			if errLine == "" {
+				errLine = firstNonEmptyLine(cmdResult.Stdout)
+			}
+			msg := fmt.Sprintf("Exit %d", *cmdResult.Exit)
+			if errLine != "" {
+				msg += " · " + errLine
+			}
+			lines = append(lines, ansi.Truncate(gutter+red.Render(msg+durSuffix), w, "…"))
+		}
+		return lines
+	}
+
+	if strings.HasPrefix(it.detail, "error:") {
+		errMsg := firstNonEmptyLine(strings.TrimPrefix(it.detail, "error:"))
+		if errMsg == "" {
+			errMsg = "failed"
+		}
+		lines = append(lines, ansi.Truncate(gutter+red.Render(errMsg+durSuffix), w, "…"))
+		return lines
+	}
+
+	if isDiffTool && isUnifiedDiff(it.detail) {
+		sum := diffSummaryStyled(it.detail)
+		if sum == "" {
+			sum = dim.Render("updated")
+		}
+		lines = append(lines, ansi.Truncate(gutter+sum+dim.Render(durSuffix), w, "…"))
+		diffLines := renderDiffLines(it.detail, innerW)
+		const maxPreview = 8
+		limit := min(maxPreview, len(diffLines))
+		for i := 0; i < limit; i++ {
+			lines = append(lines, indent+diffLines[i])
+		}
+		if len(diffLines) > maxPreview {
+			lines = append(lines, ansi.Truncate(indent+dim.Render(fmt.Sprintf("… +%d 行 (Ctrl+O 展开)", len(diffLines)-maxPreview)), w, "…"))
+		}
+		return lines
+	}
+
+	var summary string
+	switch it.body {
+	case "read_file":
+		n := countNonEmptyLines(it.detail)
+		if n == 1 {
+			summary = "1 line"
+		} else {
+			summary = fmt.Sprintf("%d lines", n)
+		}
+	case "search":
+		n := countNonEmptyLines(it.detail)
+		if n == 0 {
+			summary = "no matches"
+		} else if n == 1 {
+			summary = "1 match"
+		} else {
+			summary = fmt.Sprintf("%d matches", n)
+		}
+	case "list_files":
+		n := countNonEmptyLines(it.detail)
+		if n == 0 {
+			summary = "empty"
+		} else if n == 1 {
+			summary = "1 entry"
+		} else {
+			summary = fmt.Sprintf("%d entries", n)
+		}
+	default:
+		first := firstNonEmptyLine(it.detail)
+		if first == "" {
+			summary = "Done"
+		} else {
+			summary = ansi.Truncate(first, max(1, min(innerW, w/2)), "…")
+		}
+	}
+	lines = append(lines, ansi.Truncate(gutter+dim.Render(summary+durSuffix), w, "…"))
+	return lines
+}
+
+func (it item) renderToolClassic(w int, expanded bool) []string {
 	mark := gold.Render("●")
 	if it.done {
 		mark = muted.Render("◇")
@@ -431,19 +761,48 @@ func prose(body string, w int, markdown bool) []string {
 	return out
 }
 
+func renderCodeBoxRow(text string, w int) string {
+	innerW := max(1, w-4)
+	side := borderFocus.Render("│")
+	return side + " " + padRight(cyan.Render(text), innerW) + " " + side
+}
+
 func renderMarkdownLine(rawLine string, w int, st *mdState) []string {
 	line := clean(strings.TrimSuffix(rawLine, "\r"))
 	trimmed := strings.TrimSpace(line)
 	if strings.HasPrefix(line, "\x60\x60\x60") {
-		st.inCode = !st.inCode
-		line = "─ " + strings.TrimPrefix(line, "\x60\x60\x60")
-		var out []string
-		for _, part := range wrap(line, w) {
-			out = append(out, muted.Render(part))
+		if !st.inCode {
+			st.inCode = true
+			st.codeLang = strings.TrimSpace(strings.TrimPrefix(line, "\x60\x60\x60"))
+			if w >= 12 {
+				title := ""
+				if st.codeLang != "" {
+					title = muted.Render(st.codeLang)
+				}
+				return []string{renderFramedBorderLine("╭", "╮", title, "", w, borderFocus)}
+			}
+			header := "─ " + st.codeLang
+			var out []string
+			for _, part := range wrap(header, w) {
+				out = append(out, muted.Render(part))
+			}
+			return out
 		}
-		return out
+		st.inCode = false
+		st.codeLang = ""
+		if w >= 12 {
+			return []string{renderFramedBorderLine("╰", "╯", "", "", w, borderFocus)}
+		}
+		return []string{muted.Render(strings.Repeat("─", min(max(1, w), 12)))}
 	}
 	if st.inCode {
+		if w >= 12 {
+			var out []string
+			for _, part := range wrap(line, max(1, w-4)) {
+				out = append(out, renderCodeBoxRow(part, w))
+			}
+			return out
+		}
 		line = "│ " + line
 		var out []string
 		for _, part := range wrap(line, w) {
@@ -488,6 +847,13 @@ func renderStreamingTail(tail string, w int, st mdState, allowEmpty bool) []stri
 	}
 	cleaned := clean(tail)
 	if st.inCode {
+		if w >= 12 {
+			var out []string
+			for _, part := range wrap(cleaned, max(1, w-4)) {
+				out = append(out, renderCodeBoxRow(part, w))
+			}
+			return out
+		}
 		var out []string
 		for _, part := range wrap("│ "+cleaned, w) {
 			out = append(out, cyan.Render(part))

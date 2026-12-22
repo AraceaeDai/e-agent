@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -83,51 +84,18 @@ func (m *model) renderQueueBar(w int) []string {
 	return lines
 }
 
-func (m *model) renderWelcomeCard(w, h int, inlineMode bool) []string {
-	border := borderIdle
-	modeTag := mint.Render("● build")
-	if m.planMode {
-		border = borderPlan
-		modeTag = gold.Bold(true).Render("● [Plan 只读]")
-	}
-
-	cardW := min(w, 60)
-	if cardW < 30 || (!inlineMode && h < 10) {
-		return []string{
-			brandMark() + " " + strong.Render("e-agent") + "  " + modeTag,
-			accent.Render(ansi.Truncate(single(m.name), max(1, w), "…")),
-		}
-	}
-
-	innerW := cardW - 4
-	modelVal := ansi.Truncate(single(m.name), max(1, innerW-20), "…")
-	rootVal := ansi.Truncate(single(m.root), max(1, innerW-11), "…")
-
-	line1 := pair(brandMark()+" "+strong.Render("e-agent"), modeTag, innerW)
-	modelLine := dim.Render("model:     ") + accent.Render(modelVal)
-	if ansi.StringWidth(modelLine)+8 <= innerW {
-		modelLine = pair(modelLine, dim.Render("/model"), innerW)
-	}
-	dirLine := dim.Render("directory: ") + muted.Render(rootVal)
-
-	body := []string{line1}
-	if !inlineMode && h >= 12 {
-		body = append(body, "")
-	}
-	body = append(body, modelLine, dirLine)
-
-	out := renderBox("", "", body, cardW, border)
-	if inlineMode {
-		out = append(out, dim.Render(ansi.Truncate("内联滚屏模式 · Ctrl+T 全屏回看 · /help 快捷键", w, "…")))
-	} else if h >= 11 {
-		out = append(out, dim.Render(ansi.Truncate("输入任务开始 · / 命令 · @ 文件 · /inline 滚屏 · /help 快捷键", w, "…")))
-	}
-	return out
-}
-
 // Reflow only changed messages while streaming or editing the next prompt.
 func (m *model) transcript(w int) []string {
-	return renderTranscriptSlice(m.items, w, m.expanded)
+	itemsLines := renderTranscriptSlice(m.items, w, m.currentRenderOptions())
+	if m.uiCfg.Header && m.height >= 14 {
+		hdr := m.renderHeaderBox(w, m.height, false)
+		out := make([]string, 0, len(hdr)+1+len(itemsLines))
+		out = append(out, hdr...)
+		out = append(out, "")
+		out = append(out, itemsLines...)
+		return out
+	}
+	return itemsLines
 }
 
 // Keep short conversations anchored at the top when opening a bottom panel.
@@ -140,7 +108,7 @@ func (m *model) withPanel(w, h int, panel []string, boxed bool) []string {
 	if room < 0 {
 		return panel[:h]
 	}
-	history := m.transcript(w)
+	history := renderTranscriptSlice(m.items, w, m.currentRenderOptions())
 	lines := append([]string{}, history[max(0, len(history)-room):]...)
 	lines = append(lines, make([]string, room-len(lines))...)
 	if !boxed {
@@ -170,6 +138,23 @@ func (m *model) renderPopupOptions(opts []choice, maxH, w int) ([]string, bool) 
 	return lines, false
 }
 
+func overlayJumpPill(body []string, w int) []string {
+	if len(body) == 0 || w < 28 {
+		return body
+	}
+	pill := lipgloss.NewStyle().Foreground(lipgloss.Color("#CDD6F4")).Background(lipgloss.Color(selBgHex)).Render(" ↓ 回到最新 · Esc ")
+	pw := ansi.StringWidth(pill)
+	if pw >= w-2 {
+		return body
+	}
+	last := body[len(body)-1]
+	maxLeft := w - pw - 1
+	trimmed := ansi.Truncate(last, maxLeft, "…")
+	gap := max(1, w-ansi.StringWidth(trimmed)-pw)
+	body[len(body)-1] = trimmed + strings.Repeat(" ", gap) + pill
+	return body
+}
+
 func (m *model) body(w, h int) []string {
 	if modal := m.activeModal(); modal != nil {
 		panel := modal.renderBody(m, w, h)
@@ -185,12 +170,19 @@ func (m *model) body(w, h int) []string {
 		return m.withPanel(w, h, panel, boxed)
 	}
 	if len(m.items) == 0 {
-		return m.renderWelcomeCard(w, h, false)
+		if m.uiCfg.Header {
+			return m.renderHeaderBox(w, h, false)
+		}
+		return []string{dim.Render(ansi.Truncate("输入任务开始 · / 命令 · @ 文件 · /ui 设置 · /help 快捷键", w, "…"))}
 	}
 	lines := m.transcript(w)
 	m.offset = min(m.offset, max(0, len(lines)-h))
 	end := len(lines) - m.offset
-	return lines[max(0, end-h):end]
+	slice := append([]string{}, lines[max(0, end-h):end]...)
+	if m.offset > 0 {
+		slice = overlayJumpPill(slice, w)
+	}
+	return slice
 }
 
 func (m *model) footerHint(inlineMode bool) string {
@@ -210,9 +202,77 @@ func (m *model) footerHint(inlineMode bool) string {
 		return "Enter 补充 · Tab 排队 · Esc 取消"
 	}
 	if inlineMode {
-		return "/ 命令 · @ 文件 · Ctrl+T 记录 · /help"
+		return "/ 命令 · @ 文件 · /ui 设置 · Ctrl+T 记录"
 	}
-	return "/ 命令 · @ 文件 · Shift+Tab 模式 · /help"
+	return "/ 命令 · @ 文件 · /ui 设置 · Shift+Tab 模式"
+}
+
+func (m *model) topBorderStatus() string {
+	if m.ask != nil {
+		return ""
+	}
+	switch {
+	case m.cancelling:
+		return gold.Render("正在取消")
+	case m.busy:
+		return m.renderStatusIndicator()
+	case m.offset > 0:
+		return gold.Render("↑ 回看中 · Esc 返回")
+	default:
+		return ""
+	}
+}
+
+func (m *model) editorBorderStyle() lipgloss.Style {
+	switch {
+	case m.planMode:
+		return borderPlan
+	case m.busy:
+		return cyan
+	default:
+		return accent
+	}
+}
+
+func (m *model) renderFramedEditor(w int, rawEditor []string, embed bool, embedded inlineFooterPair) (lines []string, editorIdx int) {
+	border := m.editorBorderStyle()
+	status := m.topBorderStatus()
+	topLeft := status
+	topRight := ""
+	bottomLeft := ""
+	bottomRight := ""
+	if embed {
+		if status != "" && embedded.topLeft != "" {
+			topLeft = status + dim.Render(" · ") + embedded.topLeft
+		} else if status == "" {
+			topLeft = embedded.topLeft
+		}
+		topRight = embedded.topRight
+		bottomLeft = embedded.bottomLeft
+		bottomRight = embedded.bottomRight
+	}
+
+	chevron := accent.Bold(true)
+	switch {
+	case m.planMode:
+		chevron = gold.Bold(true)
+	case m.busy:
+		chevron = cyan.Bold(true)
+	}
+
+	innerW := max(2, w-4)
+	side := border.Render("│")
+	lines = append(lines, renderFramedBorderLine("╭", "╮", topLeft, topRight, w, border))
+	editorIdx = len(lines)
+	for i, line := range rawEditor {
+		prefix := "  "
+		if i == 0 {
+			prefix = chevron.Render("› ")
+		}
+		lines = append(lines, side+" "+padRight(prefix+line, innerW)+" "+side)
+	}
+	lines = append(lines, renderFramedBorderLine("╰", "╯", bottomLeft, bottomRight, w, border))
+	return lines, editorIdx
 }
 
 func (m *model) buildFooter(w int, inlineMode bool) ([]string, int) {
@@ -223,41 +283,26 @@ func (m *model) buildFooter(w int, inlineMode bool) ([]string, int) {
 	}
 
 	var footer []string
-	if m.ask == nil {
-		switch {
-		case m.cancelling:
-			footer = append(footer, gold.Render("正在取消"))
-		case m.busy:
-			footer = append(footer, m.renderStatusIndicator())
-		case m.offset > 0:
-			footer = append(footer, gold.Render("回看中 · Esc 返回"))
-		}
-	}
 	if len(m.pendingQueue) > 0 && m.ask == nil && (inlineMode || m.height >= 12) {
 		footer = append(footer, m.renderQueueBar(w)...)
 	}
-	if len(footer) > 0 && m.height >= 12 {
-		footer = append(footer, "")
-	}
 
-	editorIdx := len(footer)
+	row1, row2, embedded := m.renderFooterRows(w, inlineMode)
 	rawEditor := strings.Split(m.editor.View(), "\n")
-	if m.useSurfaceComposer() {
-		chevron := accent.Bold(true)
-		switch {
-		case m.planMode:
-			chevron = gold.Bold(true)
-		case m.busy:
-			chevron = cyan.Bold(true)
-		}
-		for i, line := range rawEditor {
-			prefix := "   "
-			if i == 0 {
-				prefix = chevron.Render(" › ")
-			}
-			footer = append(footer, paintSurfaceLine(prefix+line, w, composerBgR, composerBgG, composerBgB))
+	embed := m.uiCfg.InlineFooter && w >= 44 && m.activeModal() == nil
+
+	var editorIdx int
+	if m.useFramedEditor() {
+		edLines, relIdx := m.renderFramedEditor(w, rawEditor, embed, embedded)
+		editorIdx = len(footer) + relIdx
+		footer = append(footer, edLines...)
+		if !embed {
+			footer = append(footer, row1, row2)
 		}
 	} else {
+		if st := m.topBorderStatus(); st != "" {
+			footer = append(footer, ansi.Truncate(st, w, "…"))
+		}
 		footer = append(footer, borderIdle.Render(strings.Repeat("─", w)))
 		editorIdx = len(footer)
 		for i, line := range rawEditor {
@@ -267,47 +312,20 @@ func (m *model) buildFooter(w int, inlineMode bool) ([]string, int) {
 			}
 			footer = append(footer, prefix+line)
 		}
+		footer = append(footer, row1, row2)
 	}
 
-	modelLabel := accent.Render(single(m.name))
-	if m.planMode {
-		modelLabel += "  " + gold.Render("[Plan 只读]")
-	} else if inlineMode {
-		modelLabel += "  " + cyan.Render("● inline")
-	} else {
-		modelLabel += "  " + mint.Render("● build")
+	if m.telemetryNotice != "" && !m.busy && m.height >= 10 {
+		footer = append(footer, ansi.Truncate(m.telemetryNotice, w, "…"))
 	}
-
-	if m.project.Enabled() {
-		modelLabel += "  " + cyan.Render("[AI 审批]")
-	}
-	stats := ""
-	if m.tokens > 0 {
-		stats = fmt.Sprintf("本轮 %d tokens", m.tokens)
-		if m.cached > 0 {
-			stats += fmt.Sprintf(" (缓存 %d)", m.cached)
-		}
-		if m.reasoning > 0 {
-			stats += fmt.Sprintf(" (思考 %d)", m.reasoning)
-		}
-	}
-	if m.window > 0 {
-		stats += fmt.Sprintf("   上下文约 %d%%", 100*m.estimate/m.window)
-	}
-
-	right := dim.Render(m.footerHint(inlineMode))
-	if stats != "" {
-		right = muted.Render(stats)
-	}
-	footer = append(footer, pair(modelLabel, right, w))
 	if m.notice != "" {
-		footer = append(footer, gold.Render(single(m.notice)))
+		footer = append(footer, gold.Render(ansi.Truncate(single(m.notice), w, "…")))
 	}
 	return footer, editorIdx
 }
 
 func (m *model) composerCursor(editorRowY int) *tea.Cursor {
-	if m.ask != nil || editorRowY < 0 {
+	if m.activeModal() != nil || editorRowY < 0 {
 		return nil
 	}
 	c := m.editor.Cursor()
@@ -315,8 +333,19 @@ func (m *model) composerCursor(editorRowY int) *tea.Cursor {
 		return nil
 	}
 	leftOff := 4 // "  " outer margin + "› "
-	if m.useSurfaceComposer() {
-		leftOff = 5 // "  " outer margin + " › "
+	if m.useFramedEditor() {
+		leftOff = 6 // "  " outer margin + "│ " + "› "
+	}
+	switch m.uiCfg.CursorStyle {
+	case CursorStyleBlock:
+		c.Shape = tea.CursorBlock
+		c.Blink = false
+	case CursorStyleUnderline:
+		c.Shape = tea.CursorUnderline
+		c.Blink = true
+	default:
+		c.Shape = tea.CursorBar
+		c.Blink = true
 	}
 	c.X = min(max(0, m.width-1), max(0, c.X+leftOff))
 	c.Y = min(max(0, m.height-1), max(0, c.Y+editorRowY))

@@ -30,6 +30,7 @@ type Options struct {
 	Inline      bool
 	Model       string
 	Reasoning   string
+	Version     string
 	BuildPolicy *policy.Policy
 }
 
@@ -72,6 +73,17 @@ type model struct {
 	buildPolicy                            *policy.Policy
 	ask                                    *approval
 	notice, root, name                     string
+	version                                string
+	uiCfg                                  UIConfig
+	gitState                               gitStatus
+	runtimeInfo                            *runtimeInfo
+	gitRefreshing                          bool
+	lastGitRefresh                         time.Time
+	gitDirtyAfterTool                      bool
+	telemetry                              telemetryTracker
+	sessionUsage                           sessionUsage
+	lastDoneDuration                       time.Duration
+	telemetryNotice                        string
 }
 
 func Run(a *sdk.Agent, in io.Reader, out io.Writer, local func(string) string) error {
@@ -85,7 +97,7 @@ func RunWithOptions(a *sdk.Agent, in io.Reader, out io.Writer, local func(string
 	return err
 }
 
-func codexEditorStyles() textarea.Styles {
+func codexEditorStylesWithCursor(style CursorStyle) textarea.Styles {
 	clean := lipgloss.NewStyle()
 	placeholder := lipgloss.NewStyle().Foreground(lipgloss.Color("#7F849C"))
 	state := textarea.StyleState{
@@ -98,15 +110,29 @@ func codexEditorStyles() textarea.Styles {
 		Prompt:           clean,
 		Text:             clean,
 	}
+	shape := tea.CursorBar
+	blink := true
+	switch style {
+	case CursorStyleBlock:
+		shape = tea.CursorBlock
+		blink = false
+	case CursorStyleUnderline:
+		shape = tea.CursorUnderline
+		blink = true
+	}
 	return textarea.Styles{
 		Focused: state,
 		Blurred: state,
 		Cursor: textarea.CursorStyle{
 			Color: lipgloss.Color("#F5E0DC"),
-			Shape: tea.CursorBar,
-			Blink: true,
+			Shape: shape,
+			Blink: blink,
 		},
 	}
+}
+
+func (m *model) applyEditorCursorStyle() {
+	m.editor.SetStyles(codexEditorStylesWithCursor(m.uiCfg.CursorStyle))
 }
 
 func newModel(a *sdk.Agent, local func(string) string) *model {
@@ -115,19 +141,24 @@ func newModel(a *sdk.Agent, local func(string) string) *model {
 
 func newModelWithOptions(a *sdk.Agent, local func(string) string, opts Options) *model {
 	ctx, stop := context.WithCancel(context.Background())
+	uiCfg, cfgWarn := loadUIConfig()
 	ed := textarea.New()
 	ed.ShowLineNumbers = false
 	ed.Prompt = ""
 	ed.Placeholder = "Ask anything"
 	ed.CharLimit = 0
 	ed.SetVirtualCursor(false)
-	ed.SetStyles(codexEditorStyles())
+	ed.SetStyles(codexEditorStylesWithCursor(uiCfg.CursorStyle))
 	name := strings.TrimSpace(opts.Model)
 	if name == "" {
 		name = strings.TrimSpace(os.Getenv("OPENAI_MODEL"))
 	}
 	if name == "" {
 		name = "未配置模型"
+	}
+	ver := strings.TrimSpace(opts.Version)
+	if ver == "" {
+		ver = "dev"
 	}
 	m := &model{
 		project:       opts.Project,
@@ -142,6 +173,9 @@ func newModelWithOptions(a *sdk.Agent, local func(string) string, opts Options) 
 		liveReasoning: -1,
 		root:          a.Root,
 		name:          name,
+		version:       ver,
+		uiCfg:         uiCfg,
+		notice:        cfgWarn,
 		useStream:     opts.Stream || a.Stream != nil,
 		inline:        opts.Inline,
 		reasoningMode: opts.Reasoning,
@@ -181,6 +215,8 @@ func newModelWithOptions(a *sdk.Agent, local func(string) string, opts Options) 
 		{"/compact", "压缩历史"},
 		{"/inline", "内联滚动模式"},
 		{"/fullscreen", "全屏视图模式"},
+		{"/ui", "界面与底栏设置"},
+		{"/open-tui", "打开界面设置"},
 		{"/resume ", "按 ID 恢复"},
 		{"/help", "操作说明"},
 		{"/exit", "退出"},
@@ -251,7 +287,7 @@ func (m *model) switchModel(name string) {
 	m.add("会话", m.notice)
 }
 
-func (m *model) useSurfaceComposer() bool {
+func (m *model) useFramedEditor() bool {
 	return m.width >= 28
 }
 
@@ -259,8 +295,8 @@ func (m *model) resize(w, h int) {
 	m.width = max(1, w)
 	m.height = max(1, h)
 	inner := max(2, w-6)
-	if m.useSurfaceComposer() {
-		inner = max(2, w-8)
+	if m.useFramedEditor() {
+		inner = max(2, w-10)
 	}
 	m.editor.SetWidth(inner)
 	rows := 0
@@ -271,7 +307,7 @@ func (m *model) resize(w, h int) {
 }
 
 func (m *model) Init() tea.Cmd {
-	return tea.Batch(m.editor.Focus(), tickCmd(false))
+	return tea.Batch(m.editor.Focus(), tickCmd(false), m.refreshGitCmd(), m.detectRuntimeCmd())
 }
 
 func (m *model) add(label, body string) {
@@ -376,8 +412,11 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 	case "/exit":
 		return tea.Quit
 	case "/help":
-		m.add("操作", "/ 打开命令列表   @ 引用文件   Shift+Tab 切换只读规划   ↑↓ 选择/历史   Enter 确认\nAlt+Enter 换行   PgUp/PgDn 翻页   Ctrl+O 展开工具与思考   Ctrl+T 内联全屏记录\n/model 打开模型选择器   /skills 打开技能选择器   /inline 与 /fullscreen 切换视口\n运行中 Enter 补充指令，Tab 排队，Esc 取消\n/trust 查看状态，/trust on 信任项目并启用 AI 逐次审批，/trust off 撤销\n审批时 y 允许一次，a 本会话允许（仅手动模式），n/Esc 拒绝，←→ 选择后 Enter 确认")
+		m.add("操作", "/ 打开命令列表   @ 引用文件   Shift+Tab 切换只读规划   ↑↓ 选择/历史   Enter 确认\nAlt+Enter 换行   PgUp/PgDn 翻页   Ctrl+O 展开工具与思考   Ctrl+T 内联全屏记录\n/ui（或 /open-tui）打开界面与底栏设置   /model 选择模型   /skills 选择技能\n/inline 与 /fullscreen 切换视口   运行中 Enter 补充指令，Tab 排队，Esc 取消\n/trust 查看状态，/trust on 信任项目并启用 AI 逐次审批，/trust off 撤销\n审批时 y 允许一次，a 本会话允许（仅手动模式），n/Esc 拒绝，←→ 选择后 Enter 确认")
 		return m.flushInlineCmd()
+	case "/ui", "/open-tui":
+		openSettingsModal(m)
+		return nil
 	case "/plan":
 		m.SetPlanMode(true)
 		m.notice = "已切换至 Plan 只读模式"
@@ -500,11 +539,27 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, tickCmd(m.busy)
+	case gitStatusMsg:
+		m.gitRefreshing = false
+		m.gitState = v.status
+		if m.busy {
+			return m, m.wait()
+		}
+		return m, nil
+	case runtimeInfoMsg:
+		m.runtimeInfo = v.info
+		if m.busy {
+			return m, m.wait()
+		}
+		return m, nil
 	case flushInlineMsg:
 		m.pendingInlineFlush = false
 		return m, m.flushInlineCmd()
 	case sdk.Event:
 		m.receive(v)
+		if v.Kind == sdk.ToolResult && m.gitDirtyAfterTool {
+			m.maybeScheduleGitRefresh()
+		}
 		if f := m.flushInlineCmd(); f != nil {
 			return m, tea.Batch(f, m.wait())
 		}
@@ -519,7 +574,17 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case finished:
 		m.cancelling = false
 		m.finish(v)
-		return m, m.flushInlineCmd()
+		var cmds []tea.Cmd
+		if f := m.flushInlineCmd(); f != nil {
+			cmds = append(cmds, f)
+		}
+		if m.gitDirtyAfterTool {
+			m.gitDirtyAfterTool = false
+			if g := m.refreshGitCmd(); g != nil {
+				cmds = append(cmds, g)
+			}
+		}
+		return m, tea.Batch(cmds...)
 	case tea.MouseWheelMsg:
 		if !m.inline || m.transcriptOverlay || m.ask != nil {
 			if v.Button == tea.MouseWheelUp {

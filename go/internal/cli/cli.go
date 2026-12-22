@@ -352,6 +352,7 @@ func replWithConfig(a *sdk.Agent, in io.Reader, out io.Writer, forcePlain bool, 
 				Inline:      cfg.inline,
 				Model:       cfg.modelName,
 				Reasoning:   cfg.reasoning,
+				Version:     resolvedVersion(),
 				BuildPolicy: cfg.buildPolicy,
 			}
 		}

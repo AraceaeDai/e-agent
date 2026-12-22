@@ -133,6 +133,63 @@ func renderBorderLine(leftCorner, rightCorner, leftText, rightText string, w int
 	return border.Render(leftCorner) + leftSeg + border.Render(strings.Repeat("─", fill)) + rightSeg + border.Render(rightCorner)
 }
 
+func stressStyle(pct float64) lipgloss.Style {
+	switch {
+	case pct >= 90:
+		return red
+	case pct >= 70:
+		return gold
+	default:
+		return accent
+	}
+}
+
+func cacheHitStyle(pct float64) lipgloss.Style {
+	switch {
+	case pct < 30:
+		return red
+	case pct < 70:
+		return gold
+	default:
+		return mint
+	}
+}
+
+func effortStyle(level string) lipgloss.Style {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "low":
+		return cyan
+	case "medium":
+		return gold
+	case "high", "xhigh", "max":
+		return peach
+	case "enabled", "on":
+		return accent
+	default:
+		return muted
+	}
+}
+
+func centerText(s string, w int) string {
+	if w <= 0 {
+		return ""
+	}
+	sw := ansi.StringWidth(s)
+	if sw >= w {
+		return ansi.Truncate(s, w, "…")
+	}
+	left := (w - sw) / 2
+	right := w - sw - left
+	return strings.Repeat(" ", left) + s + strings.Repeat(" ", right)
+}
+
+func renderFramedBorderLine(leftCorner, rightCorner, leftText, rightText string, w int, border lipgloss.Style) string {
+	if w < 2 {
+		return border.Render(ansi.Truncate(leftCorner+rightCorner, max(0, w), ""))
+	}
+	return renderBorderLine(leftCorner, rightCorner, leftText, rightText, w, border)
+}
+
 func renderAlignedChoices(opts []choice, selected, innerW, maxRows int) []string {
 	if len(opts) == 0 || maxRows <= 0 {
 		return nil
