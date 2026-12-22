@@ -527,7 +527,7 @@ func (m *model) renderFooterRows(w int, inlineMode bool) (row1, row2 string, emb
 	default:
 		modelParts = append(modelParts, mint.Render("● build"))
 	}
-	if r := strings.TrimSpace(m.reasoningMode); r != "" && r != "disabled" && r != "off" {
+	if r := strings.TrimSpace(m.reasoningMode); r != "" {
 		modelParts = append(modelParts, effortStyle(r).Render(spaceNerdIcon(glyphs.thinking, spacing)+" "+r))
 	}
 	if m.project.Enabled() {

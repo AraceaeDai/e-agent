@@ -35,9 +35,8 @@ func env(key, fallback string) string {
 	return fallback
 }
 
-// Select applies a new model atomically. An unqualified name stays on the
-// current provider. Unknown prefixes such as vendor/model remain model IDs.
-func Select(a *sdk.Agent, flag, current, name, reasoning string, stream bool) (string, error) {
+// Resolve keeps unknown prefixes (vendor/model) as model IDs on the current provider.
+func Resolve(flag, current, name string) (string, error) {
 	p := provider(flag)
 	if flag != "" && p == "" {
 		return "", fmt.Errorf("unknown provider %q", flag)
@@ -64,32 +63,52 @@ func Select(a *sdk.Agent, flag, current, name, reasoning string, stream bool) (s
 			}
 		}
 	}
-	if reasoning == "" {
-		reasoning = env("EAGENT_REASONING", "")
+	if name == "" {
+		switch p {
+		case "chatgpt":
+			name = env("CHATGPT_MODEL", "auto")
+		case "responses":
+			name = env("OPENAI_RESPONSES_MODEL", "gpt-5.4")
+		case "anthropic":
+			name = env("ANTHROPIC_MODEL", "claude-sonnet-5-6")
+		case "gemini":
+			name = env("GEMINI_MODEL", "gemini-3.5-flash")
+		default:
+			name = env("OPENAI_MODEL", "")
+		}
 	}
+	if p != "openai" || Qualified(name) {
+		name = p + "/" + name
+	}
+	return name, nil
+}
+
+func split(name string) (string, string) {
+	if Qualified(name) {
+		p, id, _ := strings.Cut(name, "/")
+		return provider(p), id
+	}
+	return "openai", name
+}
+
+func (s *State) bind(a *sdk.Agent) {
+	p, name := split(s.Name)
+	reasoning := s.Level
 	var online model.Model
 	var streaming model.Stream
 	switch p {
 	case "openai":
 		cfg := openai.ConfigFromEnv()
-		if name == "" {
-			name = cfg.Model
-		}
 		cfg.Model, cfg.Reasoning = name, reasoning
 		client := openai.NewClient(cfg)
 		online, streaming = client.Online, client.Stream
 	case "chatgpt":
-		if name == "" {
-			name = env("CHATGPT_MODEL", "auto")
-		}
 		client := codex.Client{Model: name, Reasoning: reasoning}
 		online, streaming = client.Online, client.Stream
 	default:
-		c := native.Client{Provider: p, Reasoning: reasoning}
-		var def string
+		c := native.Client{Provider: p, Model: name, Reasoning: reasoning}
 		switch p {
 		case "responses":
-			def = env("OPENAI_RESPONSES_MODEL", "gpt-5.4")
 			// Never send a dedicated Responses key to a legacy compatibility proxy.
 			base := "https://api.openai.com/v1"
 			c.Key = env("OPENAI_RESPONSES_API_KEY", "")
@@ -99,30 +118,20 @@ func Select(a *sdk.Agent, flag, current, name, reasoning string, stream bool) (s
 			}
 			c.BaseURL = env("OPENAI_RESPONSES_BASE_URL", base)
 		case "anthropic":
-			def = env("ANTHROPIC_MODEL", "claude-sonnet-5-6")
 			c.BaseURL = env("ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1")
 			c.Key = env("ANTHROPIC_API_KEY", "")
 		case "gemini":
-			def = env("GEMINI_MODEL", "gemini-3.5-flash")
 			c.BaseURL = env("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta")
 			c.Key = env("GEMINI_API_KEY", os.Getenv("GOOGLE_API_KEY"))
 		}
-		if name == "" {
-			name = def
-		}
-		c.Model = name
 		online, streaming = c.Online, c.Stream
 	}
 	a.Model = online
 	a.Stream = nil
-	if stream {
+	if s.Stream {
 		a.Stream = streaming
 	}
 	if os.Getenv("EAGENT_WINDOW") == "" {
-		a.Window = model.DefaultWindow(name)
+		a.Window = model.DefaultWindow(s.Actual())
 	}
-	if p != "openai" || Qualified(name) {
-		name = p + "/" + name
-	}
-	return name, nil
 }

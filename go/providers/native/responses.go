@@ -19,7 +19,7 @@ func (c Client) responses(q model.Request) object {
 		b["tools"] = tools
 	}
 	switch e := strings.ToLower(c.Reasoning); e {
-	case "low", "medium", "high":
+	case "minimal", "low", "medium", "high", "xhigh", "max":
 		b["reasoning"] = object{"effort": e}
 	case "on", "enabled":
 		b["reasoning"] = object{"effort": "medium"}

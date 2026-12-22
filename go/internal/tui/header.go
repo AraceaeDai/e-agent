@@ -100,7 +100,7 @@ func (m *model) renderHeaderBox(w, h int, inlineMode bool) []string {
 	} else {
 		metaParts = append(metaParts, "build")
 	}
-	if r := strings.TrimSpace(m.reasoningMode); r != "" && r != "disabled" && r != "off" {
+	if r := strings.TrimSpace(m.reasoningMode); r != "" {
 		metaParts = append(metaParts, r)
 	}
 	metaLine := muted.Render(strings.Join(metaParts, " · "))
