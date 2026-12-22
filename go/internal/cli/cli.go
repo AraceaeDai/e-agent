@@ -93,7 +93,7 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 	addImage := func(path string) error { images = append(images, path); return nil }
 	fs.Func("image", "attach a local image to a single prompt (repeatable)", addImage)
 	fs.Func("i", "shorthand for --image", addImage)
-	fs.StringVar(&reasoning, "reasoning", "", "override reasoning mode (enabled, disabled, low, medium, high)")
+	fs.StringVar(&reasoning, "reasoning", "", "override reasoning mode (auto, off, minimal, low, medium, high, xhigh, max, ultra, persistent)")
 	fs.BoolVar(&stream, "stream", false, "enable streaming model responses")
 	fs.BoolVar(&plain, "plain", false, "force line-by-line console mode")
 	fs.BoolVar(&inline, "inline", false, "use inline TUI viewport with native terminal scrollback")
@@ -125,7 +125,7 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 	}
 	if reasoning != "" {
 		switch strings.ToLower(strings.TrimSpace(reasoning)) {
-		case "enabled", "disabled", "on", "off", "low", "medium", "high":
+		case "auto", "enabled", "disabled", "on", "off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent":
 		default:
 			fmt.Fprintf(out, "invalid --reasoning value %q\n", reasoning)
 			return 2
@@ -160,7 +160,7 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 	}
 
 	useStream := stream || os.Getenv("EAGENT_STREAM") == "1"
-	effectiveModel, err := models.Select(a, provider, "", modelName, reasoning, useStream)
+	_, err := models.Resolve(provider, "", modelName)
 	if err != nil {
 		fmt.Fprintln(out, err)
 		return 2
@@ -251,6 +251,11 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 		}
 	}
 
+	selection := &models.State{Stream: useStream}
+	if err := selection.Start(a, provider, modelName, reasoning); err != nil {
+		fmt.Fprintln(out, err)
+		return 2
+	}
 	if hasPrompt {
 		if strings.TrimSpace(prompt) == "" && len(images) == 0 {
 			fmt.Fprintln(out, "empty prompt")
@@ -278,8 +283,7 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 		project:        project,
 		stopProjectMCP: stopProjectMCP,
 		buildPolicy:    buildPolicy,
-		modelName:      effectiveModel,
-		reasoning:      reasoning,
+		selection:      selection,
 		useStream:      useStream,
 		planMode:       planMode,
 		inline:         useInline,
@@ -347,8 +351,7 @@ func replWithConfig(a *sdk.Agent, in io.Reader, out io.Writer, forcePlain bool, 
 				Plan:        cfg.planMode,
 				Stream:      cfg.useStream,
 				Inline:      cfg.inline,
-				Model:       cfg.modelName,
-				Reasoning:   cfg.reasoning,
+				Selection:   cfg.selection,
 				Version:     resolvedVersion(),
 				BuildPolicy: cfg.buildPolicy,
 			}

@@ -50,7 +50,7 @@ eagent --provider chatgpt --stream
 
 - 登录默认打开浏览器。无浏览器环境可用 `eagent login chatgpt --device-auth`。只在官方页面输入本机显示的设备码。使用当前 Codex CLI 的 ChatGPT 登录时可跳过登录步骤。
 - 全屏和逐行交互模式都可以用 `/login` 或 `/login --device-auth` 登录并切换到 `chatgpt/auto`。也可直接用 `/model chatgpt/auto` 复用已有登录。顶层 `login` 命令只登录。要默认使用订阅，在启动环境设置 `EAGENT_PROVIDER=chatgpt`。
-- `auto` 使用 Codex 默认模型。指定模型可用 `--model chatgpt/gpt-5.4` 或 `/model chatgpt/gpt-5.4`，可用模型和额度取决于账号与工作区。仅登录了 API Key、登录过期或额度耗尽时，订阅请求会失败，不会切换到 API 计费。
+- `auto` 使用 Codex 默认模型。指定模型可用 `--model chatgpt/gpt-6.3-astra` 或 `/model chatgpt/gpt-6.3-astra`，可用模型和额度取决于账号与工作区。仅登录了 API Key、登录过期或额度耗尽时，订阅请求会失败，不会切换到 API 计费。
 - [Codex 负责登录、保存和刷新凭证](https://developers.openai.com/codex/auth/)。`eagent logout chatgpt` 会调用 `codex logout`，同时影响共享该登录的 Codex 客户端。使用前确认当前账户和 `CODEX_HOME`。不要将凭证放进项目或会话。
 - 每个模型步骤会启动一个本地 [Codex app-server](https://developers.openai.com/codex/app-server/) 临时线程，将当前上下文和工具定义传给它。只有服务确认隔离后才继续。每步接收一个工具请求，由 e-agent 执行审批和调用，再将结果送入下一步。多工具任务可能需要更多轮次，工具请求返回时尚未上报的用量不会计入统计。
 
@@ -73,6 +73,20 @@ eagent --model gemini/gemini-3.5-flash -p "解释项目结构"
 ```
 
 可用 `EAGENT_PROVIDER` 指定默认服务，也可直接在 `--model` 或 `/model` 中写 `服务/模型`。会话内无前缀的模型名沿用当前服务，`/model openai/deepseek-chat` 切回原兼容接口。切换时保留会话，新服务将收到当前上下文，包括历史工具结果。若不希望传递旧内容，请先执行 `/new`。
+
+### 会话内调整推理强度
+
+使用 `eagent --provider chatgpt --stream` 启动后，`/model` 列出当前 Codex 登录可见的模型。目录读取失败时仍可手动输入模型 ID。程序通过 Codex 的 `model/list` 读取订阅模型支持的档位，并用不发送消息的临时线程查询 `chatgpt/auto` 实际使用的模型和推理强度。其他接口的推理档位由本地适配器提供。
+
+| 操作 | 效果 |
+| --- | --- |
+| `/thinking` 或 `/reasoning` | 打开推理强度选择器，逐行模式打印当前值和可选档位 |
+| `Ctrl+R` | 空闲时循环切换当前模型支持的档位，保留输入草稿 |
+| 选择器内按 Enter 或输入 `/thinking high` | 从下一次模型请求起应用，随会话保存 |
+| 选择器内按 `Ctrl+S` 或输入 `/thinking high --save` | 同时设为此服务下该模型的默认值 |
+| `/thinking auto --save` | 清除该模型的个人默认值，恢复接口默认设置 |
+
+默认值保存在用户配置目录的 `eagent/thinking.json`。恢复会话时优先采用显式命令行参数，再读取会话保存的模型和档位。新会话与切换模型时按模型偏好、`EAGENT_REASONING`、接口默认值的顺序选择。若已有档位不适用，使用目标模型的默认值。手动选择不支持的档位会提示错误并保持原设置。并非所有模型都能调节推理强度。
 
 ### 模型费用统计
 
@@ -103,7 +117,7 @@ $env:EAGENT_PRICING = '{"openai/demo":{"input":1,"cached":0.25,"output":2}}'
 | `--json` | 配合 `-p`、`--prompt` 或 `--image` 按行输出脱敏后的 NDJSON 事件流（隐去已配置的模型 API 密钥） |
 | `--plan` | 以规划模式启动，拒绝 `write_file`、`edit_file` 和 `multi_edit`。手动审批模式下按只读命令规则放行 |
 | `--allow-readonly` | 手动审批模式下按规则放行部分命令（包括会执行项目代码的 `go test`）。AI 审批开启时仍逐次审批 |
-| `--reasoning <mode>` | 覆盖推理思考模式（`enabled`、`disabled`、`low`、`medium`、`high`） |
+| `--reasoning <mode>` | 指定推理强度，如 `low`、`medium`、`high`、`xhigh` 或 `max`，支持的档位以 `/thinking` 为准 |
 | `--stream` | 启用流式响应（等效于 `EAGENT_STREAM=1`） |
 | `--inline` | 启用内联滚动视口并输出至终端原生 scrollback（等效于 `EAGENT_INLINE=1`） |
 | `--plain` | 强制使用逐行控制台模式（等效于 `EAGENT_PLAIN=1`） |

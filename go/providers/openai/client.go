@@ -361,7 +361,7 @@ func requestBodyWithConfig(q model.Request, base string, stream, includeUsage bo
 		if deepseek {
 			thinking = json.RawMessage(`{"type":"enabled"}`)
 		}
-	case "low", "medium", "high":
+	case "minimal", "low", "medium", "high", "xhigh", "max":
 		if deepseek {
 			thinking = json.RawMessage(`{"type":"enabled"}`)
 		} else {

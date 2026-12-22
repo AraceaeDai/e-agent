@@ -161,7 +161,7 @@ func effortStyle(level string) lipgloss.Style {
 		return cyan
 	case "medium":
 		return gold
-	case "high", "xhigh", "max":
+	case "high", "xhigh", "max", "ultra", "persistent":
 		return peach
 	case "enabled", "on":
 		return accent

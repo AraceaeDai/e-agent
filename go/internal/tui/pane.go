@@ -226,11 +226,15 @@ type pickerModal struct {
 	allowCustom bool
 	onSelect    func(m *model, chosen choice, query string) tea.Cmd
 	onClose     func(m *model)
+	onSave      func(*model, choice) tea.Cmd
 }
 
 func (p *pickerModal) kind() string { return p.modalKind }
 
 func (p *pickerModal) hint() string {
+	if p.onSave != nil {
+		return "↑↓ 选择   Enter 本次会话   Ctrl+S 保存为此模型默认值   Esc 返回"
+	}
 	if p.allowCustom {
 		return "↑↓ 选择   输入关键词筛选或自定义   Enter 确认   Esc 返回"
 	}
@@ -271,7 +275,10 @@ func (p *pickerModal) handleKey(m *model, k string, _ tea.KeyPressMsg) (modalRes
 			m.selected = (m.selected + d + len(opts)) % len(opts)
 		}
 		return modalHandled, nil
-	case "enter", "tab":
+	case "enter", "tab", "ctrl+s":
+		if k == "ctrl+s" && p.onSave == nil {
+			return modalHandled, nil
+		}
 		query := m.editor.Value()
 		if len(opts) > 0 {
 			chosen := opts[min(m.selected, len(opts)-1)]
@@ -280,6 +287,9 @@ func (p *pickerModal) handleKey(m *model, k string, _ tea.KeyPressMsg) (modalRes
 			m.atDismissed = ""
 			if p.onClose != nil {
 				p.onClose(m)
+			}
+			if k == "ctrl+s" {
+				return modalClose, p.onSave(m, chosen)
 			}
 			var cmd tea.Cmd
 			if p.onSelect != nil {
@@ -397,8 +407,6 @@ var curatedModelNames = []string{
 	"qwen3-coder",
 	"kimi-k2",
 	"glm-4.5",
-	"chatgpt/auto",
-	"chatgpt/gpt-5.4",
 	"responses/gpt-5.4",
 	"anthropic/claude-sonnet-5-6",
 	"gemini/gemini-3.5-flash",
@@ -424,6 +432,13 @@ func openModelPicker(m *model) {
 		list = append(list, choice{cmd: name, hint: hint})
 	}
 	addModel(m.name, true)
+	addModel("chatgpt/auto", false)
+	for _, entry := range m.selection.Catalog.Models {
+		addModel("chatgpt/"+entry.ID, false)
+	}
+	if m.selection.CatalogErr != nil {
+		m.notice = "无法读取 Codex 模型列表，可手动输入模型名"
+	}
 	for _, name := range curatedModelNames {
 		if models.Qualified(m.name) && !strings.Contains(name, "/") {
 			name = "openai/" + name

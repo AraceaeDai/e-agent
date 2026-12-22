@@ -11,6 +11,7 @@ import (
 
 	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
 	"github.com/AraceaeDai/e-agent/go/internal/attachment"
+	"github.com/AraceaeDai/e-agent/go/internal/models"
 	"github.com/AraceaeDai/e-agent/go/internal/output"
 	"github.com/AraceaeDai/e-agent/go/internal/review"
 	"github.com/AraceaeDai/e-agent/go/sdk"
@@ -63,7 +64,7 @@ func consoleWithConfig(a *sdk.Agent, in io.Reader, out io.Writer, interactive bo
 	if cfg == nil {
 		cfg = &runtimeConfig{
 			buildPolicy: a.Policy,
-			modelName:   strings.TrimSpace(os.Getenv("OPENAI_MODEL")),
+			selection:   &models.State{Name: strings.TrimSpace(os.Getenv("OPENAI_MODEL")), Stream: a.Stream != nil},
 			useStream:   a.Stream != nil,
 		}
 	} else if cfg.buildPolicy == nil {
@@ -109,6 +110,7 @@ func consoleWithConfig(a *sdk.Agent, in io.Reader, out io.Writer, interactive bo
 				continue
 			}
 			if auth(strings.Fields(strings.TrimPrefix(s, "/")), out) == 0 {
+				cfg.models(a).LoadCatalog(context.Background())
 				fmt.Fprintln(out, localWithConfig(a, cfg, "/model chatgpt/auto"))
 			}
 		case s == "/compact":

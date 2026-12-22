@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
@@ -18,17 +17,31 @@ type runtimeConfig struct {
 	project        *review.Project
 	stopProjectMCP func()
 	buildPolicy    *policy.Policy
-	modelName      string
-	reasoning      string
+	selection      *models.State
 	useStream      bool
 	planMode       bool
 	inline         bool
 }
 
-func resume(a *sdk.Agent, id string) string {
+func (cfg *runtimeConfig) models(a *sdk.Agent) *models.State {
+	if cfg == nil {
+		return &models.State{Stream: a.Stream != nil}
+	}
+	if cfg.selection == nil {
+		cfg.selection = &models.State{Stream: cfg.useStream || a.Stream != nil}
+	}
+	return cfg.selection
+}
+
+func resume(a *sdk.Agent, cfg *runtimeConfig, id string) string {
 	pending, err := a.Resume(id)
 	if err != nil {
 		return err.Error()
+	}
+	if cfg != nil {
+		if err := cfg.models(a).Restore(a); err != nil {
+			return err.Error()
+		}
 	}
 	notice := "resumed " + id
 	for _, m := range pending {
@@ -93,34 +106,44 @@ func localWithConfig(a *sdk.Agent, cfg *runtimeConfig, s string) string {
 		}
 		return "mode: build"
 	case s == "/model" || strings.HasPrefix(s, "/model "):
+		state := cfg.models(a)
 		name := strings.TrimSpace(strings.TrimPrefix(s, "/model"))
-		if name == "" {
-			cur := ""
-			if cfg != nil {
-				cur = strings.TrimSpace(cfg.modelName)
+		if name != "" {
+			if err := state.Switch(a, name); err != nil {
+				return err.Error()
 			}
-			if cur == "" {
-				cur = strings.TrimSpace(os.Getenv("OPENAI_MODEL"))
-			}
-			if cur == "" {
-				return "usage: /model <name>"
-			}
-			return "model: " + cur
+			return "model: " + state.Name
 		}
-		var current, reasoning string
-		stream := a.Stream != nil
-		if cfg != nil {
-			current, reasoning = cfg.modelName, cfg.reasoning
-			stream = stream || cfg.useStream
+		if state.Name == "" {
+			return "usage: /model <name>"
 		}
-		name, err := models.Select(a, "", current, name, reasoning, stream)
-		if err != nil {
+		msg := "model: " + state.Name
+		if state.Actual() != state.Name {
+			msg += " → " + state.Actual()
+		}
+		if state.Level != "" {
+			msg += " · " + state.Level
+		}
+		for _, entry := range state.Catalog.Models {
+			msg += "\nchatgpt/" + entry.ID + "  " + strings.Join(entry.Levels, " ")
+		}
+		if state.CatalogErr != nil {
+			msg += "\n无法读取 Codex 模型列表，可手动输入模型名"
+		}
+		return msg
+	case models.IsThinking(s):
+		st := cfg.models(a)
+		arg, save := models.ThinkingArgs(s)
+		if arg == "" && !save {
+			return st.Describe()
+		}
+		if arg == "" {
+			arg = st.Level
+		}
+		if err := st.Set(a, arg, save); err != nil {
 			return err.Error()
 		}
-		if cfg != nil {
-			cfg.modelName = name
-		}
-		return "model: " + name
+		return st.Summary(save)
 	case s == "/skills":
 		var b strings.Builder
 		for _, v := range a.Skills() {
@@ -136,6 +159,14 @@ func localWithConfig(a *sdk.Agent, cfg *runtimeConfig, s string) string {
 	case s == "/new":
 		if err := a.NewSession(); err != nil {
 			return err.Error()
+		}
+		if cfg != nil {
+			st := cfg.models(a)
+			if st.Name != "" {
+				if err := st.Switch(a, st.Name); err != nil {
+					return err.Error()
+				}
+			}
 		}
 		return a.ID
 	case s == "/sessions":
@@ -153,7 +184,7 @@ func localWithConfig(a *sdk.Agent, cfg *runtimeConfig, s string) string {
 		}
 		return b.String()
 	case strings.HasPrefix(s, "/resume "):
-		return resume(a, strings.TrimSpace(s[8:]))
+		return resume(a, cfg, strings.TrimSpace(s[8:]))
 	}
 	if fn := a.Commands()[s]; fn != nil {
 		return fn()

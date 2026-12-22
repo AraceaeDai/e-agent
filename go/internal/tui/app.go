@@ -31,6 +31,7 @@ type Options struct {
 	Inline      bool
 	Model       string
 	Reasoning   string
+	Selection   *models.State
 	Version     string
 	BuildPolicy *policy.Policy
 }
@@ -65,7 +66,8 @@ type model struct {
 	estimate, window, tokens               int
 	cached, reasoning                      int
 	busy, expanded, cancelling, ownsPolicy bool
-	planMode, useStream                    bool
+	planMode                               bool
+	selection                              *models.State
 	inline, transcriptOverlay              bool
 	pendingInlineFlush                     bool
 	flushedCount                           int
@@ -155,8 +157,15 @@ func newModelWithOptions(a *sdk.Agent, local func(string) string, opts Options) 
 	ed.SetVirtualCursor(false)
 	ed.SetStyles(codexEditorStylesWithCursor(uiCfg.CursorStyle))
 	name := strings.TrimSpace(opts.Model)
+	if opts.Selection != nil {
+		name = opts.Selection.Actual()
+		opts.Reasoning = opts.Selection.Level
+	}
 	if name == "" {
 		name = strings.TrimSpace(os.Getenv("OPENAI_MODEL"))
+	}
+	if opts.Selection == nil {
+		opts.Selection = &models.State{Name: name, Level: opts.Reasoning, Stream: opts.Stream || a.Stream != nil}
 	}
 	if name == "" {
 		name = "未配置模型"
@@ -181,7 +190,7 @@ func newModelWithOptions(a *sdk.Agent, local func(string) string, opts Options) 
 		version:       ver,
 		uiCfg:         uiCfg,
 		notice:        cfgWarn,
-		useStream:     opts.Stream || a.Stream != nil,
+		selection:     opts.Selection,
 		inline:        opts.Inline,
 		reasoningMode: opts.Reasoning,
 	}
@@ -218,6 +227,8 @@ func newModelWithOptions(a *sdk.Agent, local func(string) string, opts Options) 
 		{"/login", "登录 ChatGPT 订阅并切换模型"},
 		{"/login --device-auth", "使用设备码登录 ChatGPT"},
 		{"/model ", "切换模型"},
+		{"/thinking", "选择推理强度 · Ctrl+R 循环切换"},
+		{"/reasoning", "选择推理强度 · /thinking 别名"},
 		{"/skills", "选择技能"},
 		{"/skill ", "启用技能"},
 		{"/compact", "压缩历史"},
@@ -275,16 +286,13 @@ func (m *model) SetPlanMode(plan bool) {
 }
 
 func (m *model) switchModel(name string) {
-	name, err := models.Select(m.agent, "", m.name, name, m.reasoningMode, m.useStream || m.agent.Stream != nil)
+	err := m.selection.Switch(m.agent, name)
+	m.syncModel()
 	if err != nil {
 		m.add("错误", err.Error())
 		return
 	}
-	if m.window > 0 {
-		m.window = m.agent.Window
-	}
-	m.name = name
-	m.notice = "已切换模型: " + name
+	m.notice = "已切换模型: " + m.name
 	m.add("会话", m.notice)
 }
 
@@ -419,7 +427,7 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 	case "/exit":
 		return tea.Quit
 	case "/help":
-		m.add("操作", "/ 打开命令列表   @ 引用文件或附加图片   Windows Ctrl+V / Alt+V 粘贴截图\nShift+Tab 切换只读规划   ↑↓ 选择/历史   Enter 确认\nAlt+Enter 换行   PgUp/PgDn 翻页   Ctrl+O 展开工具与思考   Ctrl+T 内联全屏记录\n/ui（或 /open-tui）打开界面与底栏设置   /login 登录 ChatGPT 订阅   /model 选择模型   /cost 查看费用   /skills 选择技能\n/inline 与 /fullscreen 切换视口   运行中 Enter 补充指令，Tab 排队，Esc 取消\n/trust 查看状态，/trust on 信任项目并启用 AI 逐次审批，/trust off 撤销\n审批时 y 允许一次，a 本会话允许（仅手动模式），n/Esc 拒绝，←→ 选择后 Enter 确认")
+		m.add("操作", "/ 打开命令列表   @ 引用文件或附加图片   Windows Ctrl+V / Alt+V 粘贴截图\nShift+Tab 切换只读规划   ↑↓ 选择/历史   Enter 确认\nAlt+Enter 换行   PgUp/PgDn 翻页   Ctrl+O 展开工具与思考   Ctrl+T 内联全屏记录\n/ui（或 /open-tui）打开界面与底栏设置   /login 登录 ChatGPT 订阅   /model 选择模型   /cost 查看费用\n/thinking 调整推理强度   Ctrl+R 循环   选择器内 Ctrl+S 保存默认值   /skills 选择技能\n/inline 与 /fullscreen 切换视口   运行中 Enter 补充指令，Tab 排队，Esc 取消\n/trust 查看状态，/trust on 信任项目并启用 AI 逐次审批，/trust off 撤销\n审批时 y 允许一次，a 本会话允许（仅手动模式），n/Esc 拒绝，←→ 选择后 Enter 确认")
 		return m.flushInlineCmd()
 	case "/ui", "/open-tui":
 		openSettingsModal(m)
@@ -447,6 +455,9 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 		return tea.ExecProcess(cmd, func(err error) tea.Msg { return loginResult{err} })
 	case "/model":
 		openModelPicker(m)
+		if m.selection.Catalog.Models == nil {
+			return m.fetchCatalog()
+		}
 		return nil
 	case "/skills":
 		openSkillsPicker(m)
@@ -461,6 +472,16 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 	case "/compact":
 		return m.start(s)
 	default:
+		if models.IsThinking(s) {
+			level, save := models.ThinkingArgs(s)
+			if level == "" && !save {
+				return m.openThinkingPicker()
+			}
+			if level == "" {
+				level = m.selection.Level
+			}
+			return m.setThinking(level, save)
+		}
 		if strings.HasPrefix(s, "/model ") {
 			name := strings.TrimSpace(strings.TrimPrefix(s, "/model "))
 			if name == "" {
@@ -485,6 +506,7 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 			m.buildPolicy.ResetSession()
 		}
 		if (s == "/new" && result == m.agent.ID) || strings.HasPrefix(result, "resumed ") {
+			m.syncModel()
 			m.restore()
 		}
 		m.add("会话", result)
@@ -543,10 +565,36 @@ func (m *model) interrupt() {
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
+	case catalogResult:
+		if !m.busy && m.pane.top() == v.picker && v.picker != nil {
+			opts := v.picker.filtered(m.editor.Value())
+			selected := ""
+			if m.selected >= 0 && m.selected < len(opts) {
+				selected = opts[m.selected].cmd
+			}
+			m.selection.Catalog, m.selection.CatalogErr = v.catalog, v.err
+			if v.err == nil && m.selection.Name == "chatgpt/auto" {
+				level := m.selection.Level
+				if err := m.selection.Start(m.agent, "chatgpt", "auto", level); err != nil {
+					m.notice = err.Error()
+				}
+				m.syncModel()
+			}
+			openModelPicker(m)
+			for i, c := range m.pane.top().(*pickerModal).filtered(m.editor.Value()) {
+				if c.cmd == selected {
+					m.selected = i
+					break
+				}
+			}
+			m.resize(m.width, m.height)
+		}
+		return m, nil
 	case loginResult:
 		if v.err != nil {
 			m.add("错误", "ChatGPT 登录失败，未切换模型")
 		} else {
+			m.selection.LoadCatalog(m.ctx)
 			m.switchModel("chatgpt/auto")
 		}
 		return m, m.flushInlineCmd()
@@ -741,6 +789,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.notice = "未检测到剪贴板图片，可用 @文件名 附加项目图片"
 				return m, nil
 			}
+		case "ctrl+r":
+			if m.busy {
+				return m, nil
+			}
+			return m, m.thinkingResult(m.selection.Cycle(m.agent), false)
 		case "shift+tab":
 			if !m.busy {
 				m.SetPlanMode(!m.planMode)
@@ -821,6 +874,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if len(opts) > 0 {
 				s = opts[min(m.selected, len(opts)-1)].cmd
 				m.selected = 0
+				if k == "enter" && s == "/model " && m.editor.Value() == "/model" {
+					s = "/model"
+				}
 				if strings.HasSuffix(s, " ") || (k == "tab" && m.sessions == nil) {
 					m.editor.SetValue(s)
 					m.editor.CursorEnd()
