@@ -17,6 +17,8 @@ import (
 )
 
 type Session struct {
+	Name                       string   `json:",omitempty"`
+	Branches                   []Branch `json:",omitempty"`
 	LastExit                   *int
 	Edited                     bool
 	Yielded                    bool `json:",omitempty"`
@@ -38,6 +40,7 @@ type Session struct {
 
 // Summary holds lightweight session metadata without unmarshaling full messages.
 type Summary struct {
+	Name      string
 	ID        string
 	Project   string
 	Stop      string
@@ -106,6 +109,11 @@ func (s *Session) validCut() bool {
 }
 
 func (a *Session) applyRestored(s Session) ([]model.Message, error) {
+	if len(s.Branches) > 0 {
+		if _, err := s.Tree(); err != nil {
+			return nil, err
+		}
+	}
 	if !s.validCut() {
 		return nil, errors.New("invalid summary")
 	}
@@ -232,6 +240,7 @@ func ListSummaries(dir, root string) ([]Summary, error) {
 	defer r.Close()
 
 	type summaryDisk struct {
+		Name      string
 		ID        string            `json:"ID"`
 		Project   string            `json:"Project"`
 		Stop      string            `json:"Stop"`
@@ -256,6 +265,7 @@ func ListSummaries(dir, root string) ([]Summary, error) {
 		if json.Unmarshal(b, &d) == nil && d.Project == root {
 			items = append(items, item{
 				summary: Summary{
+					Name:      d.Name,
 					ID:        d.ID,
 					Project:   d.Project,
 					Stop:      d.Stop,

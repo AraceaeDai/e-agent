@@ -73,6 +73,7 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 		modelName     string
 		dir           string
 		resumeID      string
+		continueLast  bool
 		prompt        string
 		images        []string
 		reasoning     string
@@ -87,6 +88,8 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 	fs.StringVar(&provider, "provider", "", "openai, chatgpt (eagent login chatgpt), responses, anthropic, gemini")
 	fs.StringVar(&modelName, "model", "", "override model name")
 	fs.StringVar(&dir, "dir", "", "project workspace root directory")
+	fs.BoolVar(&continueLast, "continue", false, "continue the most recent session in this workspace")
+	fs.BoolVar(&continueLast, "c", false, "shorthand for --continue")
 	fs.StringVar(&resumeID, "resume", "", "resume session by ID")
 	fs.StringVar(&prompt, "prompt", "", "run a single prompt non-interactively and exit")
 	fs.StringVar(&prompt, "p", "", "shorthand for --prompt")
@@ -113,12 +116,20 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 		return 0
 	}
 
+	if continueLast && resumeID != "" {
+		fmt.Fprintln(out, "--continue and --resume cannot be combined")
+		return 2
+	}
 	hasPrompt := len(images) > 0
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "p" || f.Name == "prompt" {
 			hasPrompt = true
 		}
 	})
+	if strings.HasPrefix(strings.TrimSpace(prompt), "!!") {
+		fmt.Fprintln(out, "!! 仅适用于交互模式，未发送给模型")
+		return 2
+	}
 	if jsonOutput && !hasPrompt {
 		fmt.Fprintln(out, "--json requires --prompt")
 		return 2
@@ -197,37 +208,13 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 		return 1
 	}
 
-	envMCP := os.Getenv("EAGENT_MCP")
-	beforeMCP := maps.Clone(a.Tools)
-	projectMCP, skipped := project.ProjectMCP()
-	if skipped && !jsonOutput {
-		fmt.Fprintln(out, "项目配置未经信任或已变化，已跳过 .mcp.json。核对后可用 /trust on 信任项目并重启。")
-	}
-	closeAll, e := mcp.ConnectConfigured(a.Tools, a.Root, envMCP, projectMCP)
-	if e != nil {
-		fmt.Fprintln(out, e)
-	}
-	defer func() { closeAll() }()
-	var stopProjectMCP func()
-	if projectMCP != "" {
-		var names []string
-		for name := range a.Tools {
-			if _, existed := beforeMCP[name]; !existed {
-				names = append(names, name)
-			}
-		}
-		stopProjectMCP = func() {
-			closeAll()
-			for _, name := range names {
-				delete(a.Tools, name)
-			}
-			closeAll, e = mcp.ConnectConfigured(a.Tools, a.Root, envMCP, "")
-			if e != nil {
-				fmt.Fprintln(out, e)
-			}
+	if continueLast {
+		resumeID, err = latest(a.Dir, a.Root)
+		if err != nil {
+			fmt.Fprintln(out, err)
+			return 1
 		}
 	}
-
 	if name := os.Getenv("EAGENT_PLUGIN"); name != "" {
 		if name != "test-plan" {
 			fmt.Fprintln(out, "unknown plugin")
@@ -236,6 +223,40 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 		if e := a.Enable(plugin.Plan()); e != nil {
 			fmt.Fprintln(out, e)
 			return 1
+		}
+	}
+	baseTools := maps.Clone(a.Tools)
+	closeAll := func() {}
+	defer func() { closeAll() }()
+	projectActive := false
+	connect := func(raw string) string {
+		closeAll()
+		a.Tools = maps.Clone(baseTools)
+		projectActive = raw != ""
+		var err error
+		closeAll, err = mcp.ConnectConfigured(a.Tools, a.Root, os.Getenv("EAGENT_MCP"), raw)
+		if err != nil {
+			a.Tools = maps.Clone(baseTools)
+			return err.Error()
+		}
+		return ""
+	}
+	reloadMCP := func() string {
+		raw, skipped := project.ProjectMCP()
+		msg := connect(raw)
+		if skipped && !jsonOutput {
+			return strings.TrimSpace("项目配置未经信任或已变化，已跳过 .mcp.json。核对后可用 /trust on 信任项目并执行 /reload。 " + msg)
+		}
+		return msg
+	}
+	if msg := reloadMCP(); msg != "" {
+		fmt.Fprintln(out, msg)
+	}
+	stopProjectMCP := func() {
+		if projectActive {
+			if msg := connect(""); msg != "" {
+				fmt.Fprintln(out, msg)
+			}
 		}
 	}
 	if resumeID != "" {
@@ -282,6 +303,7 @@ func RunArgs(args []string, in io.Reader, out io.Writer) int {
 	rtCfg := &runtimeConfig{
 		project:        project,
 		stopProjectMCP: stopProjectMCP,
+		reloadMCP:      reloadMCP,
 		buildPolicy:    buildPolicy,
 		selection:      selection,
 		useStream:      useStream,

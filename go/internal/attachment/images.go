@@ -92,6 +92,48 @@ func (clips Clipboard) Load(root, text string, paths []string) ([]model.ContentP
 	return parts, nil
 }
 
+// RestoreDraft converts previous image references into editable clipboard
+// markers. Never reopen files named by imported messages or project templates.
+func RestoreDraft(msg model.Message, nextID *int) (string, Clipboard) {
+	var images []model.ContentPart
+	for _, part := range msg.Parts {
+		if part.Type == "image" && part.Data != "" {
+			images = append(images, part)
+		}
+	}
+	clips := Clipboard{}
+	marker := func() string {
+		*nextID++
+		key := fmt.Sprintf("[图片#%d]", *nextID)
+		clips[key] = images[0]
+		images = images[1:]
+		return key
+	}
+	// Explicit --image arguments precede paths and clipboard images.
+	matches := reference.FindAllStringSubmatch(msg.Text, -1)
+	count := 0
+	for _, m := range matches {
+		if strings.HasPrefix(m[0], "[图片#") || IsImage(m[1]+m[2]) {
+			count++
+		}
+	}
+	var prefix strings.Builder
+	for len(images) > count {
+		prefix.WriteString(marker() + " ")
+	}
+	text := reference.ReplaceAllStringFunc(msg.Text, func(token string) string {
+		m := reference.FindStringSubmatch(token)
+		if !strings.HasPrefix(token, "[图片#") && !IsImage(m[1]+m[2]) {
+			return token
+		}
+		if len(images) == 0 {
+			return " [未附图片]"
+		}
+		return " " + marker()
+	})
+	return strings.TrimSpace(prefix.String() + text), clips
+}
+
 func Image(data []byte) (model.ContentPart, error) {
 	if len(data) > 4<<20 {
 		return model.ContentPart{}, errors.New("图片超过 4 MiB")
