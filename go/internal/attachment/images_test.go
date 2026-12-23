@@ -4,8 +4,26 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/AraceaeDai/e-agent/go/sdk/model"
 )
+
+func TestRestoreDraftUsesSavedImages(t *testing.T) {
+	msg := model.Message{Text: "see [图片#4] @old.png @README.md", Parts: []model.ContentPart{{Type: "image", Data: "flag"}, {Type: "image", Data: "clip"}, {Type: "image", Data: "old"}}}
+	id := 4
+	draft, clips := RestoreDraft(msg, &id)
+	parts, err := clips.Load(t.TempDir(), draft, nil)
+	if err != nil || !reflect.DeepEqual(parts, msg.Parts) || !strings.Contains(draft, "@README.md") {
+		t.Fatal(draft, parts, err)
+	}
+	draft, _ = RestoreDraft(model.Message{Text: "@secret.jpg"}, &id)
+	if strings.Contains(draft, "@") {
+		t.Fatal(draft)
+	}
+}
 
 func TestLoadLocalImages(t *testing.T) {
 	root := t.TempDir()

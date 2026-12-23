@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/AraceaeDai/e-agent/go/internal/interactive"
 	"github.com/AraceaeDai/e-agent/go/internal/output"
 	"github.com/AraceaeDai/e-agent/go/internal/review"
 	"github.com/AraceaeDai/e-agent/go/sdk"
@@ -24,6 +25,7 @@ type finished struct {
 	result  sdk.Result
 	err     error
 	compact bool
+	shell   bool
 }
 
 type queuedEntry struct {
@@ -68,7 +70,12 @@ func (m *model) start(input string) tea.Cmd {
 
 // Resolve only the original input. A project template may contain its own @paths.
 func (m *model) startTurn(raw, input string, autoReview bool) tea.Cmd {
-	parts, err := m.clips.Load(m.root, raw, nil)
+	shell := strings.HasPrefix(raw, "!")
+	var parts []sdk.ContentPart
+	var err error
+	if !shell {
+		parts, err = m.clips.Load(m.root, raw, nil)
+	}
 	if err != nil {
 		m.notice = err.Error()
 		m.editor.SetValue(raw)
@@ -78,10 +85,11 @@ func (m *model) startTurn(raw, input string, autoReview bool) tea.Cmd {
 	}
 	m.clips = nil
 	ctx, cancel := context.WithCancel(m.ctx)
-	if autoReview {
+	if autoReview && !shell {
 		ctx = review.Enable(ctx)
 	}
 	m.cancel = cancel
+	m.runningSessionID = m.agent.ID
 	m.busy = true
 	m.busySince = time.Now()
 	m.tickFrame = 0
@@ -98,7 +106,10 @@ func (m *model) startTurn(raw, input string, autoReview bool) tea.Cmd {
 	m.telemetry.StartRun(time.Now())
 	m.pendingQueue = nil
 	compact := input == "/compact"
-	if compact {
+	if shell {
+		m.statusStage = "本地命令"
+		m.add("终端", raw)
+	} else if compact {
 		m.statusStage = "压缩历史"
 	} else {
 		m.statusStage = "准备中"
@@ -144,8 +155,10 @@ func (m *model) startTurn(raw, input string, autoReview bool) tea.Cmd {
 				return sdk.Deny, ctx.Err()
 			}
 		}
-		f := finished{compact: compact}
-		if compact {
+		f := finished{compact: compact, shell: shell}
+		if shell {
+			f.result, f.err = interactive.Shell(ctx, a, raw)
+		} else if compact {
 			f.err = a.Compact(ctx)
 		} else {
 			f.result, f.err = a.RunWithParts(ctx, input, parts...)
@@ -272,11 +285,11 @@ func (m *model) dequeuePending(kind, text string) {
 }
 
 func (m *model) finish(f finished) {
-	if f.result.Text != "" || (f.compact && f.err == nil) {
+	if !f.shell && (f.result.Text != "" || (f.compact && f.err == nil)) {
 		m.sessionUsage.HasReply = true
 	}
 	summary, hasSummary := m.telemetry.FinishRun()
-	if hasSummary {
+	if hasSummary && !f.shell {
 		m.lastDoneDuration = summary.TotalDuration
 		if m.uiCfg.Telemetry.Enabled && !f.compact {
 			m.telemetryNotice = formatTurnTelemetry(summary, m.uiCfg.Telemetry, resolveGlyphs(m.uiCfg.IconMode))
@@ -297,7 +310,12 @@ func (m *model) finish(f finished) {
 		m.add("上下文", "已压缩历史")
 	}
 	r := f.result
-	if r.Text != "" {
+	if f.shell {
+		if r.Text != "" {
+			m.add("命令结果", r.Text)
+		}
+		m.gitDirtyAfterTool = true
+	} else if r.Text != "" {
 		if m.live >= 0 {
 			m.items[m.live].body = r.Text
 			m.items[m.live].done = true
@@ -401,8 +419,6 @@ func (m *model) restore() {
 	m.restoreUsage()
 	m.lastDoneDuration = 0
 	m.telemetryNotice = ""
-	m.gitDirtyAfterTool = false
-	m.telemetry.Reset()
 	for _, v := range m.agent.History {
 		switch v.Role {
 		case "user":
@@ -426,4 +442,7 @@ func (m *model) restore() {
 			m.receive(sdk.Event{Kind: sdk.ToolResult, CallID: v.ID, Text: v.Text})
 		}
 	}
+	m.statusStage = ""
+	m.gitDirtyAfterTool = false
+	m.telemetry.Reset()
 }

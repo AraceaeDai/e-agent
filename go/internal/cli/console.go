@@ -11,6 +11,7 @@ import (
 
 	"github.com/AraceaeDai/e-agent/go/extensions/plugin"
 	"github.com/AraceaeDai/e-agent/go/internal/attachment"
+	terminal "github.com/AraceaeDai/e-agent/go/internal/interactive"
 	"github.com/AraceaeDai/e-agent/go/internal/models"
 	"github.com/AraceaeDai/e-agent/go/internal/output"
 	"github.com/AraceaeDai/e-agent/go/internal/review"
@@ -148,7 +149,12 @@ func runCompact(a *sdk.Agent, out io.Writer) {
 // Only the console writes output and consumes input. The worker owns session
 // state until it sends done. Cancellation also releases a blocked approval.
 func runTurn(a *sdk.Agent, raw, s string, lines *input, out io.Writer, interactive bool, sig <-chan os.Signal, project *review.Project, template bool) {
-	parts, err := attachment.Load(a.Root, raw, nil)
+	shell := !template && strings.HasPrefix(raw, "!")
+	var parts []sdk.ContentPart
+	var err error
+	if !shell {
+		parts, err = attachment.Load(a.Root, raw, nil)
+	}
 	if err != nil {
 		fmt.Fprintln(out, err)
 		return
@@ -158,7 +164,7 @@ func runTurn(a *sdk.Agent, raw, s string, lines *input, out io.Writer, interacti
 	trusted := project.Enabled()
 	prompt := "Approve? [y/a/N] "
 	if trusted {
-		if !template {
+		if !template && !shell {
 			ctx = review.Enable(ctx)
 		}
 		prompt = "Approve? [y/N] "
@@ -199,8 +205,17 @@ func runTurn(a *sdk.Agent, raw, s string, lines *input, out io.Writer, interacti
 			return sdk.Deny, ctx.Err()
 		}
 	}
-	go func() { r, err := a.RunWithParts(ctx, s, parts...); done <- outcome{r, err} }()
-	var approving, started bool
+	go func() {
+		if shell {
+			r, err := terminal.Shell(ctx, a, raw)
+			done <- outcome{r, err}
+			return
+		}
+		r, err := a.RunWithParts(ctx, s, parts...)
+		done <- outcome{r, err}
+	}()
+	var approving bool
+	started := shell
 	display := output.NewTurn(out)
 	for {
 		var read <-chan line
@@ -257,6 +272,10 @@ func runTurn(a *sdk.Agent, raw, s string, lines *input, out io.Writer, interacti
 			var err error
 			switch cmd {
 			case "/steer", "/follow":
+				if shell {
+					fmt.Fprintln(out, "本地命令运行中，仅支持 /cancel")
+					continue
+				}
 				text := strings.TrimSpace(arg)
 				var parts []sdk.ContentPart
 				parts, err = attachment.Load(a.Root, text, nil)
@@ -282,6 +301,15 @@ func runTurn(a *sdk.Agent, raw, s string, lines *input, out io.Writer, interacti
 				fmt.Fprint(out, prompt)
 			}
 		case v := <-done:
+			if shell {
+				if v.result.Text != "" {
+					fmt.Fprintln(out, v.result.Text)
+				}
+				if v.err != nil {
+					fmt.Fprintln(out, v.err)
+				}
+				return
+			}
 			display.Finish(v.result.Text, v.result.LastCommand, v.result.Edited, v.err)
 			steer, follow := a.DrainPending()
 			for _, s := range steer {

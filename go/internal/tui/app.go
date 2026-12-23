@@ -72,6 +72,7 @@ type model struct {
 	pendingInlineFlush                     bool
 	flushedCount                           int
 	busySince                              time.Time
+	runningSessionID                       string
 	tickFrame                              int
 	statusStage                            string
 	pendingQueue                           []queuedEntry
@@ -215,14 +216,31 @@ func newModelWithOptions(a *sdk.Agent, local func(string) string, opts Options) 
 		m.planMode = true
 		a.Policy = m.project.Policy(policy.PlanModeRules()...)
 	}
+	m.loadCommands()
+	m.restore()
+	m.resize(80, 24)
+	return m
+}
+
+func (m *model) loadCommands() {
+	a := m.agent
 	m.commands = []choice{
 		{"/new", "新建会话"},
 		{"/sessions", "切换会话"},
+		{"/continue", "继续当前项目最近会话"},
+		{"/tree", "浏览并切换会话分支"},
+		{"/fork", "从历史提问创建独立会话"},
+		{"/clone", "复制当前分支到新会话"},
+		{"/name", "查看名称，后接名称可重命名"},
+		{"/export", "导出 HTML 或 JSONL"},
+		{"/import ", "从 JSONL 导入新会话"},
+		{"/copy", "复制最后一条助手回复"},
+		{"/reload", "重载技能、模板、界面和 MCP"},
 		{"/cost", "查看会话费用和各模型用量"},
 		{"/plan", "只读规划模式"},
 		{"/build", "读写构建模式"},
 		{"/trust", "查看项目信任与 AI 审批状态"},
-		{"/trust on", "信任项目，AI 逐次审批，下次启动加载项目 MCP"},
+		{"/trust on", "信任项目，AI 逐次审批，可用 /reload 加载项目 MCP"},
 		{"/trust off", "撤销项目信任，恢复手动审批"},
 		{"/login", "登录 ChatGPT 订阅并切换模型"},
 		{"/login --device-auth", "使用设备码登录 ChatGPT"},
@@ -255,9 +273,6 @@ func newModelWithOptions(a *sdk.Agent, local func(string) string, opts Options) 
 		}
 		m.commands = append(m.commands, choice{tmpl.Name, tmpl.Description})
 	}
-	m.restoreUsage()
-	m.resize(80, 24)
-	return m
 }
 
 func tickCmd(busy bool) tea.Cmd {
@@ -316,7 +331,7 @@ func (m *model) resize(w, h int) {
 }
 
 func (m *model) Init() tea.Cmd {
-	return tea.Batch(m.editor.Focus(), tickCmd(false), m.refreshGitCmd(), m.detectRuntimeCmd())
+	return tea.Batch(m.editor.Focus(), tickCmd(false), m.refreshGitCmd(), m.detectRuntimeCmd(), m.flushInlineCmd())
 }
 
 func (m *model) add(label, body string) {
@@ -395,6 +410,10 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 			m.interrupt()
 			return nil
 		}
+		if strings.HasPrefix(s, "!") {
+			m.notice = "请等当前任务结束后再执行本地命令"
+			return nil
+		}
 		if strings.HasPrefix(s, "/follow ") {
 			follow = true
 			s = strings.TrimPrefix(s, "/follow ")
@@ -420,14 +439,14 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 	m.atDismissed = ""
 	m.notice = ""
 	m.offset = 0
-	if s != "/exit" {
+	if s != "/exit" && !strings.HasPrefix(s, "!!") {
 		m.recordHistory(s)
 	}
 	switch s {
 	case "/exit":
 		return tea.Quit
 	case "/help":
-		m.add("操作", "/ 打开命令列表   @ 引用文件或附加图片   Windows Ctrl+V / Alt+V 粘贴截图\nShift+Tab 切换只读规划   ↑↓ 选择/历史   Enter 确认\nAlt+Enter 换行   PgUp/PgDn 翻页   Ctrl+O 展开工具与思考   Ctrl+T 内联全屏记录\n/ui（或 /open-tui）打开界面与底栏设置   /login 登录 ChatGPT 订阅   /model 选择模型   /model --refresh 刷新列表   /cost 查看费用\n/thinking 调整推理强度   Ctrl+R 循环   选择器内 Ctrl+S 保存默认值   /skills 选择技能\n/inline 与 /fullscreen 切换视口   运行中 Enter 补充指令，Tab 排队，Esc 取消\n/trust 查看状态，/trust on 信任项目并启用 AI 逐次审批，/trust off 撤销\n审批时 y 允许一次，a 本会话允许（仅手动模式），n/Esc 拒绝，←→ 选择后 Enter 确认")
+		m.add("操作", "/tree 切换分支   /fork 从提问分叉   /clone 复制   /name 命名   /continue 继续最近会话\n/export 导出   /import 导入   /copy 复制回复   /reload 重新加载\n!命令 将结果加入上下文   !!命令 仅本地显示\n/ 打开命令列表   @ 引用文件或附加图片   Windows Ctrl+V / Alt+V 粘贴截图\nShift+Tab 切换只读规划   ↑↓ 选择/历史   Enter 确认\nAlt+Enter 换行   PgUp/PgDn 翻页   Ctrl+O 展开工具与思考   Ctrl+T 内联全屏记录\n/ui（或 /open-tui）打开界面与底栏设置   /login 登录 ChatGPT 订阅   /model 选择模型   /model --refresh 刷新列表   /cost 查看费用\n/thinking 调整推理强度   Ctrl+R 循环   选择器内 Ctrl+S 保存默认值   /skills 选择技能\n/inline 与 /fullscreen 切换视口   运行中 Enter 补充指令，Tab 排队，Esc 取消\n/trust 查看状态，/trust on 信任项目并启用 AI 逐次审批，/trust off 撤销\n审批时 y 允许一次，a 本会话允许（仅手动模式），n/Esc 拒绝，←→ 选择后 Enter 确认")
 		return m.flushInlineCmd()
 	case "/ui", "/open-tui":
 		openSettingsModal(m)
@@ -458,6 +477,9 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 		return m.fetchCatalog(s == "/model --refresh")
 	case "/skills":
 		openSkillsPicker(m)
+		return nil
+	case "/tree", "/fork":
+		openTreePicker(m, s)
 		return nil
 	case "/sessions":
 		openSessionsPicker(m)
@@ -498,13 +520,37 @@ func (m *model) submit(s string, follow bool) tea.Cmd {
 			m.add("会话", "unknown command")
 			return m.flushInlineCmd()
 		}
+		draft := treeDraft(m, s)
 		result := m.local(s)
+		if s == "/reload" {
+			m.buildPolicy.ResetSession()
+			m.loadCommands()
+			m.files, m.filesLoaded = nil, false
+			var warning string
+			m.uiCfg, warning = loadUIConfig()
+			m.applyEditorCursorStyle()
+			m.resize(m.width, m.height)
+			if warning != "" {
+				result += "\n" + warning
+			}
+		}
 		if s == "/trust on" || s == "/trust off" {
 			m.buildPolicy.ResetSession()
 		}
 		if (s == "/new" && result == m.agent.ID) || strings.HasPrefix(result, "resumed ") {
+			m.buildPolicy.ResetSession()
 			m.syncModel()
 			m.restore()
+			if draft != nil {
+				text, clips := attachment.RestoreDraft(*draft, &m.clipID)
+				m.clips = clips
+				if strings.HasPrefix(text, "!") || strings.HasPrefix(text, "/") {
+					text = "原提问 " + text
+				}
+				m.editor.SetValue(clean(text))
+				m.editor.CursorEnd()
+				m.resize(m.width, m.height)
+			}
 		}
 		m.add("会话", result)
 		return m.flushInlineCmd()

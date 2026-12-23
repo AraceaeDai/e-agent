@@ -19,6 +19,7 @@ import (
 type runtimeConfig struct {
 	project        *review.Project
 	stopProjectMCP func()
+	reloadMCP      func() string
 	buildPolicy    *policy.Policy
 	selection      *models.State
 	useStream      bool
@@ -42,6 +43,7 @@ func resume(a *sdk.Agent, cfg *runtimeConfig, id string) string {
 		return err.Error()
 	}
 	if cfg != nil {
+		cfg.buildPolicy.ResetSession()
 		if err := cfg.models(a).Restore(a); err != nil {
 			return err.Error()
 		}
@@ -58,6 +60,9 @@ func local(a *sdk.Agent, s string) string {
 }
 
 func localWithConfig(a *sdk.Agent, cfg *runtimeConfig, s string) string {
+	if result, ok := extraCommand(a, cfg, s); ok {
+		return result
+	}
 	switch {
 	case s == "/cost":
 		return output.CostReport(a.UsageByModel)
@@ -71,7 +76,7 @@ func localWithConfig(a *sdk.Agent, cfg *runtimeConfig, s string) string {
 			if p.Enabled() {
 				return "已信任 " + a.Root + "，AI 逐次审批中。/trust off 撤销"
 			}
-			return "未信任 " + a.Root + "，手动审批。/trust on 开启 AI 逐次审批，并允许下次启动加载项目 .mcp.json"
+			return "未信任 " + a.Root + "，手动审批。/trust on 开启 AI 逐次审批，并允许启动或 /reload 时加载项目 .mcp.json"
 		case "/trust on", "/trust off":
 			on := s == "/trust on"
 			if err := p.Set(on); err != nil {
@@ -80,11 +85,11 @@ func localWithConfig(a *sdk.Agent, cfg *runtimeConfig, s string) string {
 			a.Policy.ResetSession()
 			cfg.buildPolicy.ResetSession()
 			if on {
-				return "已信任 " + a.Root + "，AI 逐次审批已开启（额外模型请求）。下次启动将加载项目 .mcp.json"
+				return "已信任 " + a.Root + "，AI 逐次审批已开启（额外模型请求）。可用 /reload 加载项目 .mcp.json"
 			}
 			if cfg.stopProjectMCP != nil {
 				cfg.stopProjectMCP()
-				cfg.stopProjectMCP = nil
+
 			}
 			return "已撤销信任，恢复手动审批"
 		default:
@@ -176,6 +181,7 @@ func localWithConfig(a *sdk.Agent, cfg *runtimeConfig, s string) string {
 			return err.Error()
 		}
 		if cfg != nil {
+			cfg.buildPolicy.ResetSession()
 			st := cfg.models(a)
 			if st.Name != "" {
 				if err := st.Switch(a, st.Name); err != nil {
@@ -191,6 +197,9 @@ func localWithConfig(a *sdk.Agent, cfg *runtimeConfig, s string) string {
 		}
 		var b strings.Builder
 		for _, v := range xs {
+			if v.Name != "" {
+				fmt.Fprintf(&b, "%s · ", v.Name)
+			}
 			if !v.UpdatedAt.IsZero() {
 				fmt.Fprintf(&b, "%s %d messages %s %.80q\n", v.ID, v.Messages, v.UpdatedAt.UTC().Format("2006-01-02 15:04"), v.Stop)
 			} else {

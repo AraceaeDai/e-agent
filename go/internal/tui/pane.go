@@ -4,10 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/AraceaeDai/e-agent/go/internal/interactive"
 	"github.com/AraceaeDai/e-agent/go/sdk"
 	sdkmodel "github.com/AraceaeDai/e-agent/go/sdk/model"
 	"github.com/AraceaeDai/e-agent/go/sdk/session"
@@ -366,6 +368,49 @@ func (p *pickerModal) renderFooter(_ *model, _ int) []string {
 	return nil
 }
 
+func openTreePicker(m *model, cmd string) {
+	rows, err := interactive.Rows(&m.agent.Session, cmd == "/fork")
+	if err != nil {
+		m.notice = err.Error()
+		return
+	}
+	if len(rows) == 0 {
+		m.notice = "暂无可选节点"
+		return
+	}
+	var list []choice
+	for _, row := range rows {
+		list = append(list, choice{cmd + " " + strconv.Itoa(row.ID), row.Label})
+	}
+	title := "切换分支 · * 当前路径 · ↳ 父节点"
+	if cmd == "/fork" {
+		title = "新建会话 · 选择要重新编辑的提问"
+	}
+	m.selected = len(list) - 1
+	m.pane.replaceKind(&pickerModal{modalKind: "tree", title: title, items: list,
+		onSelect: func(m *model, c choice, _ string) tea.Cmd { return m.submit(c.cmd, false) }})
+}
+
+func treeDraft(m *model, s string) *sdk.Message {
+	cmd, arg, _ := strings.Cut(s, " ")
+	if cmd != "/tree" && cmd != "/fork" {
+		return nil
+	}
+	id, err := strconv.Atoi(strings.TrimSpace(arg))
+	if err != nil {
+		return nil
+	}
+	nodes, err := m.agent.Session.Tree()
+	if err != nil || id < 1 || id > len(nodes) {
+		return nil
+	}
+	msg := nodes[id-1].Messages[0]
+	if msg.Role == "user" {
+		return &msg
+	}
+	return nil
+}
+
 func openSessionsPicker(m *model) {
 	xs, err := session.ListSummaries(m.agent.Dir, m.agent.Root)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -382,6 +427,9 @@ func openSessionsPicker(m *model) {
 			} else {
 				hint = ts
 			}
+		}
+		if x.Name != "" {
+			hint = x.Name + " · " + hint
 		}
 		list = append(list, choice{"/resume " + x.ID, hint})
 	}

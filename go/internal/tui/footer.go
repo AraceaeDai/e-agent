@@ -430,8 +430,11 @@ func (m *model) renderFooterRows(w int, inlineMode bool) (row1, row2 string, emb
 		}
 	}
 
-	if seg.SessionID && m.agent != nil && m.agent.ID != "" {
-		sid := m.agent.ID
+	sid := m.runningSessionID
+	if !m.busy && m.agent != nil {
+		sid = m.agent.ID
+	}
+	if seg.SessionID && sid != "" {
 		if len(sid) > 12 {
 			sid = sid[:12]
 		}
